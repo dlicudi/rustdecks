@@ -492,7 +492,14 @@ impl App {
             .keys
             .get(&index)
             .is_some_and(|k| k.press.is_some() || k.long_press.is_some());
-        let content = format!("{}\u{0}{}", label.as_deref().unwrap_or(""), value.as_deref().unwrap_or(""));
+        // Only buttons render press state, so value tiles don't redraw on taps.
+        style.pressed = value.is_none() && self.key_pressed[index as usize];
+        let content = format!(
+            "{}\u{0}{}\u{0}{}",
+            label.as_deref().unwrap_or(""),
+            value.as_deref().unwrap_or(""),
+            style.pressed
+        );
         if self.last.get(&Surface::Key(index)) == Some(&content) {
             return;
         }

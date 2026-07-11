@@ -45,6 +45,9 @@ pub struct Style {
     /// as a raised button plate, inert ones (e.g. the current tab of a page
     /// cluster) as the same button latched in.
     pub pressable: bool,
+    /// Finger currently on the key: a pressable button renders latched while
+    /// held, so it visibly sinks and pops back up on release.
+    pub pressed: bool,
 }
 
 impl Default for Style {
@@ -58,6 +61,7 @@ impl Default for Style {
             accent: None,
             border: true,
             pressable: true,
+            pressed: false,
         }
     }
 }
@@ -83,16 +87,21 @@ impl Renderer {
     pub fn key(&self, label: Option<&str>, value: Option<&str>, style: &Style) -> Vec<u8> {
         let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
         tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
-        let top = self.accent(&mut c, style);
         if let (Some(text), None) = (label, value) {
-            let (x0, y0, y1) = (10usize, (top as usize + 13).max(22), 72usize);
+            // Button: an accent tints the plate (no top bar on buttons), tying
+            // a tab to its page cluster's color without shouting.
+            let tint = |base: [u8; 3]| match style.accent {
+                Some(a) => mix(base, a, 0.14),
+                None => base,
+            };
+            let (x0, y0, y1) = (10usize, 22usize, 72usize);
             let avail = (KEY_SIZE as usize - 2 * x0) as f32 - 14.0;
             let size = fit(&self.label, text, style.label_size + 2.0, avail);
             let baseline = (y0 + y1) as i32 / 2 + 6;
-            if style.pressable {
+            if style.pressable && !style.pressed {
                 // A tall, convex, shadowed plate: reads as a physical button.
                 let shadow = mix(style.bg_color, [0, 0, 0], 0.55);
-                let plate = mix(style.bg_color, [255, 255, 255], 0.17);
+                let plate = tint(mix(style.bg_color, [255, 255, 255], 0.17));
                 c.pill(x0, y0 + 4, KEY_SIZE as usize - x0, y1 + 4, 11.0, shadow, 0.0);
                 c.pill(x0, y0, KEY_SIZE as usize - x0, y1, 11.0, plate, 0.0);
                 // Top glint, so the face looks domed rather than flat.
@@ -100,18 +109,20 @@ impl Renderer {
                 c.pill(x0 + 5, y0 + 3, KEY_SIZE as usize - x0 - 5, y0 + 7, 2.0, glint, 0.0);
                 self.line(&mut c, &self.label, text, size, [222, 227, 235], baseline);
             } else {
-                // No action behind it (the current tab of a page cluster): the
-                // same button, latched in — sunk to where the shadow was, no
-                // shadow, darker face, an inset shade along the top edge, and
-                // the gold label as the "you are here" cue.
-                let plate = mix(style.bg_color, [255, 255, 255], 0.08);
+                // Latched in — sunk to where the shadow was, no shadow, darker
+                // face, an inset shade along the top edge. Two ways here: a
+                // finger holding the button down (white text), or the current
+                // tab of a page cluster (gold label, nothing to press).
+                let plate = tint(mix(style.bg_color, [255, 255, 255], 0.08));
                 let inset = mix(style.bg_color, [0, 0, 0], 0.5);
+                let fg = if style.pressable { [222, 227, 235] } else { style.label_color };
                 c.pill(x0, y0 + 4, KEY_SIZE as usize - x0, y1 + 4, 11.0, plate, 0.0);
                 c.pill(x0 + 5, y0 + 7, KEY_SIZE as usize - x0 - 5, y0 + 11, 2.0, inset, 0.0);
-                self.line(&mut c, &self.label, text, size, style.label_color, baseline + 4);
+                self.line(&mut c, &self.label, text, size, fg, baseline + 4);
             }
             return self.finish(c, style);
         }
+        let top = self.accent(&mut c, style);
         if let Some(text) = label {
             self.line(&mut c, &self.label, text, style.label_size, style.label_color, top + 16);
         }

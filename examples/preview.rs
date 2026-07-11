@@ -45,10 +45,12 @@ fn main() {
     // Long label: must shrink to fit inside the rounded tile.
     save(&format!("{dir}/ann_long.png"), 90, 90, &r.annunciator("AVIONICS", true, [0, 191, 255], &s));
 
-    // Label-only keys: with an action they render as raised button plates; an
-    // inert one (a page cluster's current tab) as the same button latched in.
-    save(&format!("{dir}/btn_master.png"), 90, 90, &r.key(Some("MASTER"), None, &Style { pressable: false, ..s }));
-    save(&format!("{dir}/btn_lights.png"), 90, 90, &r.key(Some("LIGHTS"), None, &s));
+    // Label-only keys: with an action they render as raised button plates
+    // (accent-tinted when set, latched while a finger holds them); an inert
+    // one (a page cluster's current tab) as the same button latched in.
+    save(&format!("{dir}/btn_master.png"), 90, 90, &r.key(Some("MASTER"), None, &Style { pressable: false, accent: Some([40, 90, 220]), ..s }));
+    save(&format!("{dir}/btn_lights.png"), 90, 90, &r.key(Some("LIGHTS"), None, &Style { accent: Some([230, 210, 40]), ..s }));
+    save(&format!("{dir}/btn_held.png"), 90, 90, &r.key(Some("LIGHTS"), None, &Style { pressed: true, accent: Some([230, 210, 40]), ..s }));
     save(&format!("{dir}/btn_ground.png"), 90, 90, &r.key(Some("GROUND"), None, &s));
     save(&format!("{dir}/btn_flaps.png"), 90, 90, &r.key(Some("FLAPS UP"), None, &s));
     let glyph = icon_glyph("engine").unwrap();

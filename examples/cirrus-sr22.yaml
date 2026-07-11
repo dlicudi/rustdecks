@@ -133,10 +133,10 @@ pages:
       5: { draw: { text: "FLAPS UP" }, press: { command: sim/flight_controls/flaps_up } }
       6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_handle_deploy_ratio, scale: 100.0, format: "{:.0}%" } }
       7: { draw: { text: "FLAPS DN" }, press: { command: sim/flight_controls/flaps_down } }
-      8: { draw: { text: MASTER } }
-      9: { draw: { text: LIGHTS }, press: { page: switches_lights } }
-      10: { draw: { text: ICE }, press: { page: switches_icing } }
-      11: { draw: { text: GROUND }, press: { page: switches_ground } }
+      8: { draw: { text: MASTER, accent: blue } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
 
   switches_lights:
     keys:
@@ -148,10 +148,10 @@ pages:
       5: { draw: { text: FLOOD, value: "sim/cockpit2/switches/generic_lights_switch[6]", lit_color: deepskyblue }, press: { command: sim/lights/generic_07_light_tog } }
       6: { draw: { text: "READ 1", value: "sim/cockpit2/switches/generic_lights_switch[1]", lit_color: deepskyblue }, press: { command: sim/lights/generic_02_light_tog } }
       7: { draw: { text: EDGE, value: "sim/cockpit2/switches/generic_lights_switch[10]", lit_color: deepskyblue }, press: { command: sim/lights/generic_11_light_tog } }
-      8: { draw: { text: MASTER }, press: { page: switches_master } }
-      9: { draw: { text: LIGHTS } }
-      10: { draw: { text: ICE }, press: { page: switches_icing } }
-      11: { draw: { text: GROUND }, press: { page: switches_ground } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
 
   # Ice protection. ICE PROTECT, NORM/HIGH and PUMP BKUP are `sweep` switches in
   # the source; rustdecks binds only the "on" command of each (no toggle-off).
@@ -163,10 +163,10 @@ pages:
       3: { draw: { text: MAX, value: laminar/sr22/switch/ice_max, lit_color: white }, press: { command: laminar/sr22/anti_ice_tks_max } }
       4: { draw: { text: "PUMP BK", value: sim/cockpit2/ice/tks_backup_pump, lit_color: deepskyblue }, press: { command: sim/ice/tks_bkup_on } }
       5: { draw: { text: WSHLD, value: sim/cockpit/switches/anti_ice_window_heat, lit_color: deepskyblue }, press: { command: sim/ice/window_heat_tog } }
-      8: { draw: { text: MASTER }, press: { page: switches_master } }
-      9: { draw: { text: LIGHTS }, press: { page: switches_lights } }
-      10: { draw: { text: ICE } }
-      11: { draw: { text: GROUND }, press: { page: switches_ground } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
 
   # Ground ops. Fuel-selector keys (== position) and the FUEL TANKS sweep have no
   # clean subset mapping, so they're plain command buttons; BOOST PUMP is a sweep
@@ -181,10 +181,10 @@ pages:
       5: { draw: { text: "BOOST", value: "sim/cockpit2/engine/actuators/fuel_pump_on[0]", lit_color: deepskyblue }, press: { set-dataref: "sim/cockpit2/engine/actuators/fuel_pump_on[0]", value: 1.0 } }
       6: { draw: { text: "FUEL OFF" }, press: { command: laminar/sr22/fuel_sel_left_off } }
       7: { draw: { text: "FUEL SEL", value: laminar/sr22/fuel_selector_pos, format: "{:.0}" } }
-      8: { draw: { text: MASTER }, press: { page: switches_master } }
-      9: { draw: { text: LIGHTS }, press: { page: switches_lights } }
-      10: { draw: { text: ICE }, press: { page: switches_icing } }
-      11: { draw: { text: GROUND } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange } }
 
   # COM1. STBY/ACTIVE frequencies are kHz -> MHz (scale 0.001). AUDIO/MIC light
   # from their selection dataref. e0/e1 tune coarse/fine (cw = down, per source).
@@ -195,10 +195,10 @@ pages:
       2: { draw: { text: COM1, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}" } }
       3: { draw: { text: AUDIO, value: laminar/sr22/annunciators/audio/com1, lit_color: deepskyblue }, press: { command: sim/audio_panel/select_audio_com1 } }
       7: { draw: { text: MIC1, value: laminar/sr22/annunciators/audio/mic1, lit_color: deepskyblue }, press: { command: sim/audio_panel/transmit_audio_com1 } }
-      8: { draw: { text: COM1 } }
-      9: { draw: { text: COM2 }, press: { page: radio_com2 } }
-      10: { draw: { text: NAV1 }, press: { page: radio_nav1 } }
-      11: { draw: { text: NAV2 }, press: { page: radio_nav2 } }
+      8: { draw: { text: COM1, accent: yellow } }
+      9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
+      10: { draw: { text: NAV1, accent: yellow }, press: { page: radio_nav1 } }
+      11: { draw: { text: NAV2, accent: yellow }, press: { page: radio_nav2 } }
     encoders:
       e0:
         draw: { text: "C1 MHz" }
@@ -218,10 +218,10 @@ pages:
       2: { draw: { text: COM2, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}" } }
       3: { draw: { text: AUDIO, value: laminar/sr22/annunciators/audio/com2, lit_color: deepskyblue }, press: { command: sim/audio_panel/select_audio_com2 } }
       7: { draw: { text: MIC2, value: laminar/sr22/annunciators/audio/mic2, lit_color: deepskyblue }, press: { command: sim/audio_panel/transmit_audio_com2 } }
-      8: { draw: { text: COM1 }, press: { page: radio_com1 } }
-      9: { draw: { text: COM2 } }
-      10: { draw: { text: NAV1 }, press: { page: radio_nav1 } }
-      11: { draw: { text: NAV2 }, press: { page: radio_nav2 } }
+      8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
+      9: { draw: { text: COM2, accent: yellow } }
+      10: { draw: { text: NAV1, accent: yellow }, press: { page: radio_nav1 } }
+      11: { draw: { text: NAV2, accent: yellow }, press: { page: radio_nav2 } }
     encoders:
       e0:
         draw: { text: "C2 MHz" }
@@ -241,10 +241,10 @@ pages:
       1: { draw: { text: "<> SWAP" }, press: { command: sim/GPS/g1000n3_nav_ff } }
       2: { draw: { text: NAV1, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}" } }
       3: { draw: { text: AUDIO, value: laminar/sr22/annunciators/audio/nav1, lit_color: deepskyblue }, press: { command: sim/audio_panel/select_audio_nav1 } }
-      8: { draw: { text: COM1 }, press: { page: radio_com1 } }
-      9: { draw: { text: COM2 }, press: { page: radio_com2 } }
-      10: { draw: { text: NAV1 } }
-      11: { draw: { text: NAV2 }, press: { page: radio_nav2 } }
+      8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
+      9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
+      10: { draw: { text: NAV1, accent: yellow } }
+      11: { draw: { text: NAV2, accent: yellow }, press: { page: radio_nav2 } }
     encoders:
       e0:
         draw: { text: "N1 MHz" }
@@ -263,10 +263,10 @@ pages:
       1: { draw: { text: "<> SWAP" }, press: { command: sim/radios/nav2_standy_flip } }
       2: { draw: { text: NAV2, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}" } }
       3: { draw: { text: AUDIO, value: laminar/sr22/annunciators/audio/nav2, lit_color: deepskyblue }, press: { command: sim/audio_panel/select_audio_nav2 } }
-      8: { draw: { text: COM1 }, press: { page: radio_com1 } }
-      9: { draw: { text: COM2 }, press: { page: radio_com2 } }
-      10: { draw: { text: NAV1 }, press: { page: radio_nav1 } }
-      11: { draw: { text: NAV2 } }
+      8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
+      9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
+      10: { draw: { text: NAV1, accent: yellow }, press: { page: radio_nav1 } }
+      11: { draw: { text: NAV2, accent: yellow } }
     encoders:
       e0:
         draw: { text: "N2 MHz" }
