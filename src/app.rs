@@ -484,7 +484,14 @@ impl App {
 
         let label = draw.text.clone();
         let value = self.value_text(draw);
-        let style = style_for(draw);
+        let mut style = style_for(draw);
+        // Label-only keys render as a raised button when something happens on
+        // press; an inert one (a page cluster's current tab) renders latched in.
+        style.pressable = self
+            .page()
+            .keys
+            .get(&index)
+            .is_some_and(|k| k.press.is_some() || k.long_press.is_some());
         let content = format!("{}\u{0}{}", label.as_deref().unwrap_or(""), value.as_deref().unwrap_or(""));
         if self.last.get(&Surface::Key(index)) == Some(&content) {
             return;
@@ -749,7 +756,6 @@ fn style_for(draw: &Draw) -> Style {
         s.bg_color = rgb;
     }
     s.accent = draw.accent.as_deref().and_then(render::parse_color);
-    s.seven_seg = matches!(draw.font.as_deref(), Some("seven-seg" | "segment" | "7seg"));
     s
 }
 

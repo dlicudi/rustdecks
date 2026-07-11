@@ -3,23 +3,30 @@
 //!
 //! Deliberately tiny: an in-house RGB888 canvas plus `fontdue` for glyphs. No
 //! shape/path library — a cell is a background fill plus one or two text lines.
-//! Fonts are the bundled B612 family (designed for cockpit displays).
+//!
+//! The look is a rustdecks theme, not a per-aircraft one: labels in B612
+//! (designed for cockpit displays), every value readout on the 7-segment face
+//! with faint ghost segments, like an LCD. Profiles don't pick fonts.
 
 use fontdue::Font;
 
 use crate::device::{KEY_SIZE, SIDE_H, SIDE_W};
 
-/// Proportional face for labels; monospace face for values (numbers align).
+/// B612 (SIL OFL) for labels; Segment7 (SIL OFL) for value readouts.
 const LABEL_FONT: &[u8] = include_bytes!("../assets/fonts/B612-Regular.ttf");
-const VALUE_FONT: &[u8] = include_bytes!("../assets/fonts/B612Mono-Regular.ttf");
+const VALUE_FONT: &[u8] = include_bytes!("../assets/fonts/Segment7Standard.otf");
 /// FontAwesome 6 Free (Solid) for icon glyphs on nav/menu keys.
 const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/FontAwesome6-Solid.otf");
-/// Segment7 (SIL OFL) — a 7-segment face for authentic avionics readouts.
-const SEG_FONT: &[u8] = include_bytes!("../assets/fonts/Segment7Standard.otf");
+
+/// Units and literals inside a value render in the label face at this fraction
+/// of the value size (like the small unit annotations on real avionics).
+const UNIT_SCALE: f32 = 0.62;
 
 /// Tile frame and accent-bar geometry, shared by every key.
-const FRAME_COLOR: [u8; 3] = [60, 62, 70];
+const FRAME_COLOR: [u8; 3] = [70, 73, 84];
 const ACCENT_H: usize = 5;
+/// Corner radius for key tiles (matches the Loupedeck's own rounded look).
+const CORNER_R: f32 = 12.0;
 
 /// Visual style for a rendered cell. Cockpit defaults: gold label, cyan value,
 /// near-black background.
@@ -32,10 +39,12 @@ pub struct Style {
     pub value_size: f32,
     /// Optional accent bar painted across the top of the key.
     pub accent: Option<[u8; 3]>,
-    /// Render the value in the 7-segment face.
-    pub seven_seg: bool,
     /// Draw a 1px frame around the tile.
     pub border: bool,
+    /// Whether a label-only key has an action behind it: pressable keys render
+    /// as a raised button plate, inert ones (e.g. the current tab of a page
+    /// cluster) as the same button latched in.
+    pub pressable: bool,
 }
 
 impl Default for Style {
@@ -47,8 +56,8 @@ impl Default for Style {
             label_size: 15.0,
             value_size: 27.0,
             accent: None,
-            seven_seg: false,
             border: true,
+            pressable: true,
         }
     }
 }
@@ -57,7 +66,6 @@ pub struct Renderer {
     label: Font,
     value: Font,
     icons: Font,
-    seg: Font,
 }
 
 impl Renderer {
@@ -67,23 +75,101 @@ impl Renderer {
             label: Font::from_bytes(LABEL_FONT, opts).map_err(|e| e.to_string())?,
             value: Font::from_bytes(VALUE_FONT, opts).map_err(|e| e.to_string())?,
             icons: Font::from_bytes(ICON_FONT, opts).map_err(|e| e.to_string())?,
-            seg: Font::from_bytes(SEG_FONT, opts).map_err(|e| e.to_string())?,
         })
     }
 
     /// Render one 90x90 center key: optional accent bar, label near the top,
-    /// value in the middle (7-segment face when `style.seven_seg`), framed.
+    /// value in the middle on the segment face, framed.
     pub fn key(&self, label: Option<&str>, value: Option<&str>, style: &Style) -> Vec<u8> {
         let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
+        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
         let top = self.accent(&mut c, style);
+        if let (Some(text), None) = (label, value) {
+            let (x0, y0, y1) = (10usize, (top as usize + 13).max(22), 72usize);
+            let avail = (KEY_SIZE as usize - 2 * x0) as f32 - 14.0;
+            let size = fit(&self.label, text, style.label_size + 2.0, avail);
+            let baseline = (y0 + y1) as i32 / 2 + 6;
+            if style.pressable {
+                // A tall, convex, shadowed plate: reads as a physical button.
+                let shadow = mix(style.bg_color, [0, 0, 0], 0.55);
+                let plate = mix(style.bg_color, [255, 255, 255], 0.17);
+                c.pill(x0, y0 + 4, KEY_SIZE as usize - x0, y1 + 4, 11.0, shadow, 0.0);
+                c.pill(x0, y0, KEY_SIZE as usize - x0, y1, 11.0, plate, 0.0);
+                // Top glint, so the face looks domed rather than flat.
+                let glint = mix(plate, [255, 255, 255], 0.30);
+                c.pill(x0 + 5, y0 + 3, KEY_SIZE as usize - x0 - 5, y0 + 7, 2.0, glint, 0.0);
+                self.line(&mut c, &self.label, text, size, [222, 227, 235], baseline);
+            } else {
+                // No action behind it (the current tab of a page cluster): the
+                // same button, latched in — sunk to where the shadow was, no
+                // shadow, darker face, an inset shade along the top edge, and
+                // the gold label as the "you are here" cue.
+                let plate = mix(style.bg_color, [255, 255, 255], 0.08);
+                let inset = mix(style.bg_color, [0, 0, 0], 0.5);
+                c.pill(x0, y0 + 4, KEY_SIZE as usize - x0, y1 + 4, 11.0, plate, 0.0);
+                c.pill(x0 + 5, y0 + 7, KEY_SIZE as usize - x0 - 5, y0 + 11, 2.0, inset, 0.0);
+                self.line(&mut c, &self.label, text, size, style.label_color, baseline + 4);
+            }
+            return self.finish(c, style);
+        }
         if let Some(text) = label {
             self.line(&mut c, &self.label, text, style.label_size, style.label_color, top + 16);
         }
         if let Some(text) = value {
-            let font = if style.seven_seg { &self.seg } else { &self.value };
-            self.line(&mut c, font, text, style.value_size, style.value_color, 56);
+            self.value_line(&mut c, text, style.value_size, style, 58);
         }
         self.finish(c, style)
+    }
+
+    /// Draw a value readout like an LCD: digits sit in segment-face cells over
+    /// faint ghost `8`s, the point/colon gets a tight cell (a full digit cell
+    /// reads as a gap), and anything that isn't part of the number — units like
+    /// `%` or `ft`, literals like `ON` — sets smaller in the label face.
+    fn value_line(&self, c: &mut Canvas, text: &str, size: f32, style: &Style, baseline: i32) {
+        let width = |s: f32| -> f32 { text.chars().map(|ch| self.value_advance(ch, s)).sum() };
+        let avail = c.w as f32 - 12.0;
+        let mut size = size;
+        let w = width(size);
+        if w > avail && w > 0.0 {
+            size *= avail / w;
+        }
+        let faint = mix(style.bg_color, style.value_color, 0.09);
+        // Below ~20px the segment strokes thin to sub-pixel and wash out on the
+        // physical panel, so small sizes double-strike 1px apart to stay bold.
+        let seg = |c: &mut Canvas, ch: char, at: f32, color: [u8; 3]| {
+            glyph(c, &self.value, ch, size, at, baseline, color);
+            if size < 20.0 {
+                glyph(c, &self.value, ch, size, at + 1.0, baseline, color);
+            }
+        };
+        let mut pen = ((c.w as f32 - width(size)) / 2.0).max(0.0);
+        for ch in text.chars() {
+            let adv = self.value_advance(ch, size);
+            if ch.is_ascii_digit() {
+                seg(c, '8', pen, faint);
+                seg(c, ch, pen, style.value_color);
+            } else if matches!(ch, '.' | ':' | '-') {
+                // Center the ink in the tightened cell, ignoring font bearings.
+                let m = self.value.metrics(ch, size);
+                let at = pen + (adv - m.width as f32) / 2.0 - m.xmin as f32;
+                seg(c, ch, at, style.value_color);
+            } else {
+                glyph(c, &self.label, ch, UNIT_SCALE * size, pen, baseline, style.value_color);
+            }
+            pen += adv;
+        }
+    }
+
+    /// Pen advance for one value character: digits get the full LCD digit cell,
+    /// point/colon a fraction of one, units their natural label-face width.
+    fn value_advance(&self, ch: char, size: f32) -> f32 {
+        if matches!(ch, '.' | ':') {
+            self.value.metrics('8', size).advance_width * 0.45
+        } else if ch.is_ascii_digit() || ch == '-' {
+            self.value.metrics('8', size).advance_width
+        } else {
+            self.label.metrics(ch, UNIT_SCALE * size).advance_width
+        }
     }
 
     /// Render a 90x90 icon key: a large centered glyph with an optional small
@@ -93,6 +179,7 @@ impl Renderer {
             return self.key(label, None, style); // missing glyph -> show the label
         }
         let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
+        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
         self.accent(&mut c, style);
         let icon_baseline = if label.is_some() { 50 } else { 58 };
         self.line(&mut c, &self.icons, &glyph.to_string(), 46.0, [216, 222, 230], icon_baseline);
@@ -107,12 +194,13 @@ impl Renderer {
     /// white. The classic cockpit indicator look, instead of a full-cell flood.
     pub fn annunciator(&self, label: &str, lit: bool, color: [u8; 3], style: &Style) -> Vec<u8> {
         let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, [16, 16, 18]);
-        let (bar, fg) = if lit {
-            (color, [235, 235, 235])
+        tile_gradient(&mut c, [18, 18, 21], 0, KEY_SIZE as usize);
+        let (bar, glow, fg) = if lit {
+            (color, 12.0, [235, 235, 235])
         } else {
-            (dim(color), [120, 120, 120])
+            (dim(color), 0.0, [120, 120, 120])
         };
-        c.fill_rect(16, 14, KEY_SIZE as usize - 16, 28, bar);
+        c.pill(16, 14, KEY_SIZE as usize - 16, 28, 6.4, bar, glow);
         self.line(&mut c, &self.label, label, style.label_size + 3.0, fg, 62);
         self.finish(c, style)
     }
@@ -128,11 +216,10 @@ impl Renderer {
         }
     }
 
-    /// Draw the tile frame (if enabled) and pack to the device format.
+    /// Round the tile corners, stroke the frame (if enabled), and pack to the
+    /// device format.
     fn finish(&self, mut c: Canvas, style: &Style) -> Vec<u8> {
-        if style.border {
-            c.frame(FRAME_COLOR);
-        }
+        c.round_frame(CORNER_R, if style.border { Some(FRAME_COLOR) } else { None });
         c.to_rgb565_le()
     }
 
@@ -140,27 +227,33 @@ impl Renderer {
     /// Cells are only 60px wide, so use smaller type than the 90px keys.
     pub fn side_strip(&self, cells: &[Option<(String, String)>; 3], style: &Style) -> Vec<u8> {
         const STRIP_LABEL: f32 = 13.0;
-        const STRIP_VALUE: f32 = 14.0;
+        // The segment face is narrower than the label face, so it can run a
+        // little larger in the 60px column and still fit "121.300".
+        const STRIP_VALUE: f32 = 20.0;
         let mut c = Canvas::new(SIDE_W as usize, SIDE_H as usize, style.bg_color);
-        let cell_h = SIDE_H as i32 / 3; // 90
+        let cell_h = SIDE_H as usize / 3; // 90
+        for i in 0..3 {
+            // Per-cell gradient so each knob's readout reads as its own tile.
+            tile_gradient(&mut c, style.bg_color, i * cell_h, (i + 1) * cell_h);
+        }
         for (i, cell) in cells.iter().enumerate() {
             let Some((label, value)) = cell else { continue };
-            let base = i as i32 * cell_h;
+            let base = (i * cell_h) as i32;
             self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 30);
-            self.line(&mut c, &self.value, value, STRIP_VALUE, style.value_color, base + 58);
+            self.value_line(&mut c, value, STRIP_VALUE, style, base + 58);
         }
+        for i in 1..3 {
+            c.fill_rect(6, i * cell_h, SIDE_W as usize - 6, i * cell_h + 1, [52, 54, 62]);
+        }
+        c.round_frame(10.0, None);
         c.to_rgb565_le()
     }
 
     /// Draw one horizontally-centered line of text with its baseline at `baseline`,
     /// shrinking the size if the text would otherwise overflow the tile width.
+    /// The margin keeps shrunk text clear of the border and rounded corners.
     fn line(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32) {
-        let avail = c.w as f32 - 6.0;
-        let width = |sz: f32| text.chars().map(|ch| font.metrics(ch, sz).advance_width).sum::<f32>();
-        let size = match width(size) {
-            w if w > avail && w > 0.0 => size * avail / w,
-            _ => size,
-        };
+        let size = fit(font, text, size, c.w as f32 - 12.0);
         let glyphs: Vec<_> = text
             .chars()
             .map(|ch| (ch, font.metrics(ch, size)))
@@ -175,6 +268,14 @@ impl Renderer {
             pen += m.advance_width;
         }
     }
+}
+
+/// Rasterize one glyph with the pen (advance origin) at `pen`.
+fn glyph(c: &mut Canvas, font: &Font, ch: char, size: f32, pen: f32, baseline: i32, color: [u8; 3]) {
+    let (m, bitmap) = font.rasterize(ch, size);
+    let gx = (pen + m.xmin as f32).round() as i32;
+    let gy = baseline - m.ymin - m.height as i32;
+    c.blit(&bitmap, m.width, m.height, gx, gy, color);
 }
 
 /// A small RGB888 drawing surface.
@@ -224,15 +325,75 @@ impl Canvas {
         }
     }
 
-    /// Draw a 1px frame around the canvas edge.
-    fn frame(&mut self, color: [u8; 3]) {
-        for x in 0..self.w {
-            self.px[x] = color;
-            self.px[(self.h - 1) * self.w + x] = color;
+    /// Fill rows [y0,y1) with a vertical gradient from `top` to `bottom`.
+    fn vgradient(&mut self, y0: usize, y1: usize, top: [u8; 3], bottom: [u8; 3]) {
+        let y1 = y1.min(self.h);
+        let span = (y1 - y0).max(2) as f32 - 1.0;
+        for y in y0..y1 {
+            let c = mix(top, bottom, (y - y0) as f32 / span);
+            for x in 0..self.w {
+                self.px[y * self.w + x] = c;
+            }
         }
+    }
+
+    /// Carve antialiased rounded corners (fading to the black bezel between
+    /// keys) and stroke an optional ~1px border just inside the edge.
+    fn round_frame(&mut self, radius: f32, border: Option<[u8; 3]>) {
+        let (w, h) = (self.w as f32, self.h as f32);
         for y in 0..self.h {
-            self.px[y * self.w] = color;
-            self.px[y * self.w + self.w - 1] = color;
+            for x in 0..self.w {
+                let d = sd_round_rect(x as f32 + 0.5, y as f32 + 0.5, w, h, radius);
+                let px = &mut self.px[y * self.w + x];
+                if let Some(fc) = border {
+                    let a = 1.0 - (d + 1.0).abs(); // band centered 1px inside the edge
+                    if a > 0.0 {
+                        *px = mix(*px, fc, a);
+                    }
+                }
+                if d > 0.0 {
+                    let keep = (1.0 - d).max(0.0);
+                    for ch in 0..3 {
+                        px[ch] = (px[ch] as f32 * keep) as u8;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fill a rounded rect (radius `r`) over [x0,x1) x [y0,y1) with antialiased
+    /// edges; when `glow` > 0 it blooms softly into the surrounding pixels.
+    fn pill(&mut self, x0: usize, y0: usize, x1: usize, y1: usize, r: f32, color: [u8; 3], glow: f32) {
+        let (bw, bh) = ((x1 - x0) as f32, (y1 - y0) as f32);
+        let pad = glow.ceil() as i32;
+        for y in y0 as i32 - pad..y1 as i32 + pad {
+            if y < 0 || y as usize >= self.h {
+                continue;
+            }
+            for x in x0 as i32 - pad..x1 as i32 + pad {
+                if x < 0 || x as usize >= self.w {
+                    continue;
+                }
+                let d = sd_round_rect(
+                    x as f32 - x0 as f32 + 0.5,
+                    y as f32 - y0 as f32 + 0.5,
+                    bw,
+                    bh,
+                    r,
+                );
+                let a = if d <= 0.0 {
+                    (-d).min(1.0) // solid bar with a 1px antialiased edge
+                } else if glow > 0.0 {
+                    let t = 1.0 - (d / glow).min(1.0);
+                    t * t * 0.6 // quadratic falloff bloom
+                } else {
+                    0.0
+                };
+                if a > 0.0 {
+                    let px = &mut self.px[y as usize * self.w + x as usize];
+                    *px = mix(*px, color, a);
+                }
+            }
         }
     }
 
@@ -307,6 +468,42 @@ fn dim(c: [u8; 3]) -> [u8; 3] {
         (c[1] as f32 * 0.22) as u8,
         (c[2] as f32 * 0.22) as u8,
     ]
+}
+
+/// Shrink `size` until `text` set in `font` fits within `avail` pixels.
+fn fit(font: &Font, text: &str, size: f32, avail: f32) -> f32 {
+    let w: f32 = text.chars().map(|ch| font.metrics(ch, size).advance_width).sum();
+    if w > avail && w > 0.0 {
+        size * avail / w
+    } else {
+        size
+    }
+}
+
+/// Linear blend from `a` (t = 0) to `b` (t = 1).
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let mut out = [0u8; 3];
+    for ch in 0..3 {
+        out[ch] = (a[ch] as f32 + (b[ch] as f32 - a[ch] as f32) * t) as u8;
+    }
+    out
+}
+
+/// Signed distance from point (x, y) to a w x h rounded rect at the origin.
+/// Negative inside; used for corner carving, borders, and the LED bar.
+fn sd_round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
+    let qx = (x - w / 2.0).abs() - (w / 2.0 - r);
+    let qy = (y - h / 2.0).abs() - (h / 2.0 - r);
+    let (ox, oy) = (qx.max(0.0), qy.max(0.0));
+    (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - r
+}
+
+/// Subtle top-lit vertical gradient over rows [y0,y1), so a tile reads as a
+/// physical button rather than a flat flood.
+fn tile_gradient(c: &mut Canvas, bg: [u8; 3], y0: usize, y1: usize) {
+    let top = mix(bg, [255, 255, 255], 0.07);
+    let bottom = mix(bg, [0, 0, 0], 0.35);
+    c.vgradient(y0, y1, top, bottom);
 }
 
 #[cfg(test)]

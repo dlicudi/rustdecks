@@ -98,15 +98,15 @@ pages:
   #     lamp as an annunciator (the 0/1 warning dataref lights at >= 0.5).
   pfi:
     keys:
-      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0}", font: seven-seg } }
-      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}", font: seven-seg } }
-      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0}", font: seven-seg } }
-      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}", font: seven-seg } }
+      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0}" } }
+      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}" } }
+      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0}" } }
+      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}" } }
       4: { draw: { text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", scale: 0.264172, format: "{:.1}" } }   # L -> US gal
       5: { draw: { text: WIND, value: sim/cockpit2/gauges/indicators/wind_speed_kts, format: "{:.0}" } }   # source draws a wind vector (multi-dataref trig); proxy: wind speed
       6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_ratio, scale: 100.0, format: "{:.0}%" }, press: { command: sim/flight_controls/flaps_down } }
       7: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}" } }
-      8: { draw: { text: RPM, value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}", font: seven-seg } }
+      8: { draw: { text: RPM, value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}" } }
       9:  { draw: { text: "OIL P", value: sim/cockpit/warnings/annunciators/oil_pressure, lit_color: red } }
       10: { draw: { text: FUEL, value: sim/cockpit/warnings/annunciators/fuel_pressure, lit_color: orange } }
       11: { draw: { text: "WPT DIS", value: sim/cockpit2/radios/indicators/gps_dme_distance_nm, format: "{:.1}" } }
@@ -144,7 +144,7 @@ pages:
   # shows the raw ignition_key index and long-presses to engage the starter.
   switches:
     keys:
-      0: { draw: { text: IGN, value: "sim/cockpit2/engine/actuators/ignition_key[0]", format: "{:.0}", font: seven-seg }, long_press: { command: sim/ignition/engage_starter_1 } }
+      0: { draw: { text: IGN, value: "sim/cockpit2/engine/actuators/ignition_key[0]", format: "{:.0}" }, long_press: { command: sim/ignition/engage_starter_1 } }
       1: { draw: { text: ALT, value: "sim/cockpit2/electrical/generator_on[0]", lit_color: deepskyblue }, press: { command: sim/electrical/generator_1_toggle } }
       2: { draw: { text: BATT, value: "sim/cockpit/electrical/battery_on[0]", lit_color: deepskyblue }, press: { command: sim/electrical/battery_1_toggle } }
       3: { draw: { text: "FUEL P", value: "sim/cockpit/engine/fuel_pump_on[0]", lit_color: deepskyblue }, press: { command: sim/fuel/fuel_pump_1_tog } }
@@ -184,10 +184,10 @@ pages:
   # encoders (e0 THR, e5 MIX), the same commands as the source pedestal encoders.
   pedestal:
     keys:
-      0: { draw: { text: THROTTLE, value: "sim/flightmodel/engine/ENGN_thro[0]", scale: 100.0, format: "{:.0}%", font: seven-seg } }
+      0: { draw: { text: THROTTLE, value: "sim/flightmodel/engine/ENGN_thro[0]", scale: 100.0, format: "{:.0}%" } }
       2: { draw: { text: BRAKES, value: sim/cockpit2/controls/parking_brake_ratio, lit_color: red }, press: { command: sim/flight_controls/brakes_toggle_max } }
       3: { draw: { text: "FLAPS UP" }, press: { command: sim/flight_controls/flaps_up } }
-      4: { draw: { text: MIXTURE, value: "sim/flightmodel/engine/ENGN_mixt[0]", scale: 100.0, format: "{:.0}%", font: seven-seg } }
+      4: { draw: { text: MIXTURE, value: "sim/flightmodel/engine/ENGN_mixt[0]", scale: 100.0, format: "{:.0}%" } }
       7: { draw: { text: "FLAP RATIO", value: sim/cockpit2/controls/flap_ratio, format: "{:.2}" } }
       11: { draw: { text: "FLAPS DN" }, press: { command: sim/flight_controls/flaps_down } }
 
@@ -204,39 +204,39 @@ pages:
   # variant used the source's mode toggle and isn't reachable here.
   radio:
     keys:
-      0: { draw: { text: COM1, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", font: seven-seg }, press: { command: sim/radios/com1_standy_flip } }
-      3: { draw: { text: NAV1, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}", font: seven-seg }, press: { command: sim/radios/nav1_standy_flip } }
-      4: { draw: { text: COM2, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", font: seven-seg }, press: { command: sim/radios/com2_standy_flip } }
-      7: { draw: { text: NAV2, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}", font: seven-seg }, press: { command: sim/radios/nav2_standy_flip } }
-      8: { draw: { text: ADF, value: sim/cockpit/radios/adf1_freq_hz, format: "{:.0}", font: seven-seg }, press: { command: sim/radios/adf1_standy_flip } }
+      0: { draw: { text: COM1, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}" }, press: { command: sim/radios/com1_standy_flip } }
+      3: { draw: { text: NAV1, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}" }, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { text: COM2, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}" }, press: { command: sim/radios/com2_standy_flip } }
+      7: { draw: { text: NAV2, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}" }, press: { command: sim/radios/nav2_standy_flip } }
+      8: { draw: { text: ADF, value: sim/cockpit/radios/adf1_freq_hz, format: "{:.0}" }, press: { command: sim/radios/adf1_standy_flip } }
       11: { draw: { text: MODE, value: sim/cockpit2/radios/actuators/transponder_mode, format: "{:.0}" } }
     encoders:
       e0:
-        draw: { text: "C1 STBY", value: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, scale: 0.001, format: "{:.3}", font: seven-seg }
+        draw: { text: "C1 STBY", value: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
         turn_cw: { command: sim/radios/stby_com1_fine_up }
         turn_ccw: { command: sim/radios/stby_com1_fine_down }
         press: { command: sim/radios/com1_standy_flip }
       e1:
-        draw: { text: "C2 STBY", value: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, scale: 0.001, format: "{:.3}", font: seven-seg }
+        draw: { text: "C2 STBY", value: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
         turn_cw: { command: sim/radios/stby_com2_fine_up }
         turn_ccw: { command: sim/radios/stby_com2_fine_down }
         press: { command: sim/radios/com2_standy_flip }
       # ADF: source long-press flip -> press. No standard ADF tuning command exists, so turns unbound.
       e2:
-        draw: { text: "ADF STBY", value: sim/cockpit/radios/adf1_stdby_freq_hz, format: "{:.0}", font: seven-seg }
+        draw: { text: "ADF STBY", value: sim/cockpit/radios/adf1_stdby_freq_hz, format: "{:.0}" }
         press: { command: sim/radios/adf1_standy_flip }
       e3:
-        draw: { text: "N1 STBY", value: sim/cockpit/radios/nav1_stdby_freq_hz, scale: 0.01, format: "{:.2}", font: seven-seg }
+        draw: { text: "N1 STBY", value: sim/cockpit/radios/nav1_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
         turn_cw: { command: sim/radios/stby_nav1_fine_up }
         turn_ccw: { command: sim/radios/stby_nav1_fine_down }
         press: { command: sim/radios/nav1_standy_flip }
       e4:
-        draw: { text: "N2 STBY", value: sim/cockpit/radios/nav2_stdby_freq_hz, scale: 0.01, format: "{:.2}", font: seven-seg }
+        draw: { text: "N2 STBY", value: sim/cockpit/radios/nav2_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
         turn_cw: { command: sim/radios/stby_nav2_fine_up }
         turn_ccw: { command: sim/radios/stby_nav2_fine_down }
         press: { command: sim/radios/nav2_standy_flip }
       e5:
-        draw: { text: XPDR, value: sim/cockpit/radios/transponder_code, format: "{:.0}", font: seven-seg }
+        draw: { text: XPDR, value: sim/cockpit/radios/transponder_code, format: "{:.0}" }
         turn_cw: { command: sim/transponder/transponder_12_up }
         turn_ccw: { command: sim/transponder/transponder_12_down }
 
@@ -248,7 +248,7 @@ pages:
   # shows the raw mode index. IDENT and LIGHT (plain 0/1 datarefs) are annunciators.
   transponder:
     keys:
-      0: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}", font: seven-seg }, press: { command: sim/transponder/transponder_thousands_up } }
+      0: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}" }, press: { command: sim/transponder/transponder_thousands_up } }
       1: { draw: { text: "+100" }, press: { command: sim/transponder/transponder_hundreds_up } }
       2: { draw: { text: "+10" }, press: { command: sim/transponder/transponder_tens_up } }
       3: { draw: { text: "+1" }, press: { command: sim/transponder/transponder_ones_up } }
