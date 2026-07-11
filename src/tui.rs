@@ -22,10 +22,10 @@ use ratatui::crossterm::event::{
     MouseButton, MouseEventKind,
 };
 use ratatui::crossterm::execute;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Sparkline};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Sparkline};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::app;
@@ -334,42 +334,77 @@ fn rgb(c: [u8; 3]) -> Color {
     Color::Rgb(c[0], c[1], c[2])
 }
 
+/// Dim rounded frame for the dashboard panels, so the tiles inside stand out.
+fn panel(title: String) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::DarkGray))
+        .title(Span::styled(title, Style::default().fg(Color::Gray)))
+}
+
 fn render_keys(f: &mut Frame, l: &LayoutRects, s: &DeckState) {
-    f.render_widget(
-        Block::default().borders(Borders::ALL).title(format!(" keys — {} ", s.page)),
-        l.keys_outer,
-    );
+    f.render_widget(panel(format!(" keys — {} ", s.page)), l.keys_outer);
     for (i, &cell) in l.keys.iter().enumerate() {
         render_key_cell(f, cell, i, &s.keys[i]);
     }
 }
 
 fn render_key_cell(f: &mut Frame, area: Rect, idx: usize, k: &KeyView) {
-    let (text, style) = match k.kind {
-        KeyKind::Empty => (String::new(), Style::default().fg(Color::DarkGray)),
-        KeyKind::Icon => (format!("[{}]", k.label), Style::default().fg(Color::Cyan)),
-        KeyKind::Annunciator { lit: true } => (
-            k.label.clone(),
-            Style::default().fg(Color::Black).bg(rgb(k.lit_rgb)).add_modifier(Modifier::BOLD),
-        ),
-        KeyKind::Annunciator { lit: false } => {
-            (k.label.clone(), Style::default().fg(rgb(dim(k.lit_rgb))))
+    // The border carries the tile's identity: accent color when set, lamp
+    // color when the annunciator is lit, dim gray for an empty slot.
+    let border_style = match k.kind {
+        KeyKind::Empty => Style::default().fg(Color::DarkGray),
+        KeyKind::Annunciator { lit: true } => {
+            Style::default().fg(rgb(k.lit_rgb)).add_modifier(Modifier::BOLD)
         }
-        KeyKind::Text if k.value.is_empty() => (k.label.clone(), Style::default().fg(Color::White)),
-        KeyKind::Text => (format!("{}\n{}", k.label, k.value), Style::default().fg(Color::White)),
-    };
-    let header = Line::from(Span::styled(
-        format!("{idx:>2}"),
-        match k.accent {
-            Some(c) => Style::default().fg(Color::Black).bg(rgb(c)),
-            None => Style::default().fg(Color::DarkGray),
+        KeyKind::Annunciator { lit: false } => Style::default().fg(rgb(dim(k.lit_rgb))),
+        _ => match k.accent {
+            Some(c) => Style::default().fg(rgb(c)),
+            None => Style::default().fg(Color::Gray),
         },
-    ));
-    let mut lines = vec![header];
-    for t in text.split('\n') {
-        lines.push(Line::from(Span::styled(t.to_string(), style)));
+    };
+    let hint_style = match k.accent {
+        Some(c) => Style::default().fg(Color::Black).bg(rgb(c)),
+        None => Style::default().fg(Color::DarkGray),
+    };
+    let mut body: Vec<Line> = match k.kind {
+        KeyKind::Empty => vec![],
+        KeyKind::Icon => vec![Line::from(Span::styled(
+            k.label.clone(),
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ))],
+        KeyKind::Annunciator { lit } => {
+            let s = if lit {
+                Style::default().fg(Color::Black).bg(rgb(k.lit_rgb)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(rgb(dim(k.lit_rgb)))
+            };
+            vec![Line::from(Span::styled(format!(" {} ", k.label), s))]
+        }
+        KeyKind::Text => {
+            let mut v =
+                vec![Line::from(Span::styled(k.label.clone(), Style::default().fg(Color::Gray)))];
+            if !k.value.is_empty() {
+                v.push(Line::from(Span::styled(
+                    k.value.clone(),
+                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                )));
+            }
+            v
+        }
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style)
+        .title(Span::styled(format!(" {} ", KEY_CHARS[idx]), hint_style));
+    // Center the one- or two-line body vertically inside the tile.
+    let pad = (block.inner(area).height as usize).saturating_sub(body.len()) / 2;
+    for _ in 0..pad {
+        body.insert(0, Line::default());
     }
-    f.render_widget(Paragraph::new(lines), area);
+    f.render_widget(Paragraph::new(body).alignment(Alignment::Center).block(block), area);
 }
 
 /// Roughly half-bright, for an unlit annunciator.
@@ -378,36 +413,58 @@ fn dim(c: [u8; 3]) -> [u8; 3] {
 }
 
 fn render_encoders(f: &mut Frame, l: &LayoutRects, s: &DeckState, focus: usize) {
-    f.render_widget(Block::default().borders(Borders::ALL).title(" encoders "), l.enc_outer);
+    f.render_widget(panel(" encoders ".into()), l.enc_outer);
     let cells = [&s.left[0], &s.left[1], &s.left[2], &s.right[0], &s.right[1], &s.right[2]];
     for (i, &cell) in l.encoders.iter().enumerate() {
         let c: &Cell = cells[i];
-        let body = if c.label.is_empty() {
-            format!("e{i} —")
+        let focused = i == focus;
+        let knob = Span::styled(
+            if focused { " \u{25c9} " } else { " \u{25cb} " },
+            if focused {
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            },
+        );
+        let id = Span::styled(
+            format!("e{i} "),
+            Style::default().fg(if focused { Color::Cyan } else { Color::DarkGray }),
+        );
+        let line = if c.label.is_empty() {
+            Line::from(vec![knob, id, Span::styled("\u{2014}", Style::default().fg(Color::DarkGray))])
         } else {
-            format!("e{i} {} {}", c.label, c.value)
+            Line::from(vec![
+                knob,
+                id,
+                Span::styled(
+                    format!("{} ", c.label),
+                    Style::default().fg(if focused { Color::Cyan } else { Color::Gray }),
+                ),
+                Span::styled(
+                    c.value.clone(),
+                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                ),
+            ])
         };
-        let style = if i == focus {
-            Style::default().fg(Color::Black).bg(Color::Cyan).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(Color::White)
-        };
-        f.render_widget(Paragraph::new(Line::from(Span::styled(body, style))), cell);
+        f.render_widget(Paragraph::new(line), cell);
     }
 }
 
 fn render_leds(f: &mut Frame, l: &LayoutRects, s: &DeckState) {
-    f.render_widget(Block::default().borders(Borders::ALL).title(" LEDs "), l.leds_outer);
+    f.render_widget(panel(" LEDs ".into()), l.leds_outer);
     for (i, &cell) in l.leds.iter().enumerate() {
         let led: &LedView = &s.leds[i];
-        let dot = if led.on {
-            Style::default().fg(rgb(led.rgb))
+        let (dot, dot_style, text_style) = if led.on {
+            ("\u{25cf}", Style::default().fg(rgb(led.rgb)).add_modifier(Modifier::BOLD),
+             Style::default().fg(Color::Gray))
         } else {
-            Style::default().fg(Color::DarkGray)
+            ("\u{25cb}", Style::default().fg(Color::DarkGray),
+             Style::default().fg(Color::DarkGray))
         };
         let line = Line::from(vec![
-            Span::styled("\u{25cf} ", dot),
-            Span::raw(format!("b{i}  {}", led.target)),
+            Span::styled(format!(" {dot} "), dot_style),
+            Span::styled(format!("b{i}  "), Style::default().fg(Color::DarkGray)),
+            Span::styled(led.target.clone(), text_style),
         ]);
         f.render_widget(Paragraph::new(line), cell);
     }
@@ -425,8 +482,7 @@ fn render_datarefs(f: &mut Frame, area: Rect, s: &DeckState) {
             .map(|(name, value)| Line::from(format!("{value:>10}  {}", short(name))))
             .collect()
     };
-    let block = Block::default().borders(Borders::ALL).title(" datarefs ");
-    f.render_widget(Paragraph::new(lines).block(block), area);
+    f.render_widget(Paragraph::new(lines).block(panel(" datarefs ".into())), area);
 }
 
 /// Trim a dataref path to its last two segments for display.
@@ -437,14 +493,13 @@ fn short(name: &str) -> String {
 
 fn render_events(f: &mut Frame, area: Rect, s: &DeckState) {
     let lines: Vec<Line> = s.events.iter().map(|e| Line::from(e.clone())).collect();
-    let block = Block::default().borders(Borders::ALL).title(" input ");
-    f.render_widget(Paragraph::new(lines).block(block), area);
+    f.render_widget(Paragraph::new(lines).block(panel(" input ".into())), area);
 }
 
 fn render_spark(f: &mut Frame, area: Rect, title: &str, hist: &VecDeque<u64>, color: Color) {
     let data: Vec<u64> = hist.iter().copied().collect();
     let spark = Sparkline::default()
-        .block(Block::default().borders(Borders::ALL).title(format!(" {title} ")))
+        .block(panel(format!(" {title} ")))
         .data(&data)
         .style(Style::default().fg(color));
     f.render_widget(spark, area);
