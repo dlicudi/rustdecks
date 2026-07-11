@@ -16,12 +16,20 @@ use rustdecks::device::LoupedeckLive;
 use rustdecks::{app, render, sim};
 
 fn main() -> ExitCode {
+    const DEFAULT_PROFILE: &str = "examples/cirrus-sr22.yaml";
+
     let arg = match std::env::args().nth(1) {
-        Some(a) => a,
-        None => {
-            eprintln!("usage: rustdecks <profile.yaml> | rustdecks probe");
+        Some(a) if a == "-h" || a == "--help" => {
+            eprintln!("usage: rustdecks                  (tui with {DEFAULT_PROFILE})");
+            eprintln!("       rustdecks <profile.yaml>   (headless)");
+            eprintln!("       rustdecks tui <profile.yaml>");
+            eprintln!("       rustdecks check <profile.yaml>");
+            eprintln!("       rustdecks probe");
+            eprintln!("       rustdecks simprobe [dataref]");
             return ExitCode::FAILURE;
         }
+        Some(a) => a,
+        None => return tui(Some(DEFAULT_PROFILE.to_string())),
     };
 
     if arg == "probe" {
