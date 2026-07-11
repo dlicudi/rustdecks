@@ -27,7 +27,7 @@ pages:
           format: "{:.0}"
         press: { command: sim/electrical/battery_1_toggle }
       3:
-        draw: { text: "RADIO →" }
+        draw: { text: RADIO }
         press: { page: radio }
       8:
         draw:
@@ -61,7 +61,7 @@ pages:
   radio:
     keys:
       0:
-        draw: { text: "← BACK" }
+        draw: { text: BACK }
         press: { page: main }
       4:
         draw:

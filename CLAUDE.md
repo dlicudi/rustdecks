@@ -39,7 +39,8 @@ to what `Draw` supports — **one value per key**, numbers only:
 
 Document any such compromise in a comment on the page, as `pfi` does.
 
-For visual fidelity, `Draw` also has `font: seven-seg` (a 7-segment avionics face
-for numeric readouts — frequencies, squawk, PFI values) and `accent` (a colored
-top bar, e.g. to colour-match an index icon to its nav-button LED). Annunciators
-render as a glowing LED bar on a dark tile, not a full-cell flood.
+Visuals are a rustdecks theme, not per-aircraft: every value readout renders on
+the 7-segment face automatically, labels in B612 — profiles don't pick fonts.
+`Draw` also has `accent` (a colored top bar, e.g. to colour-match an index icon
+to its nav-button LED). Annunciators render as a glowing LED bar on a dark tile,
+not a full-cell flood.

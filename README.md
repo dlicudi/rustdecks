@@ -102,7 +102,6 @@ pages:
 | `lit_color` | makes the key an annunciator: a small LED bar glows this color when `value` ≥ 0.5 (dim when off), label below |
 | `icon` | FontAwesome glyph name (`engine`, `radio`, …) or hex codepoint; renders as an icon key |
 | `accent` | color of a thin bar across the top of the key (`#rrggbb`, `#rgb`, or a name) |
-| `font` | `seven-seg` renders the value in a 7-segment avionics face; otherwise the default monospace |
 
 ### Actions
 
@@ -170,6 +169,6 @@ ported protocol and SR22 profile are preserved in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Bundled fonts, each under the
 SIL Open Font License with its license alongside in [assets/fonts/](assets/fonts/):
 
-- [B612](https://github.com/polarsys/b612) — labels/values, designed for cockpit displays.
-- [Segment7](https://fontlibrary.org/en/font/segment7) by Cedric Knight — the 7-segment avionics readout face.
+- [B612](https://github.com/polarsys/b612) — labels and units, designed for cockpit displays.
+- [Segment7](https://fontlibrary.org/en/font/segment7) by Cedric Knight — every value readout renders on this 7-segment face.
 - [Font Awesome 6 Free (Solid)](https://fontawesome.com/) — nav/menu icon glyphs.

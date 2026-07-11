@@ -20,12 +20,11 @@ fn main() {
     let green = parse_color("green").unwrap();
     let cyan = parse_color("cyan").unwrap();
     let s = Style::default();
-    let seg = Style { seven_seg: true, ..s };
-    let seg_acc = Style { seven_seg: true, accent: Some(green), ..s };
+    let seg_acc = Style { accent: Some(green), ..s };
 
     // A showcase page: 7-seg flight readouts, lit/unlit LED annunciators,
     // a tuned frequency, and accented icon keys.
-    let key = |label, value| r.key(Some(label), Some(value), &seg);
+    let key = |label, value| r.key(Some(label), Some(value), &s);
     let tiles: [Vec<u8>; 12] = [
         r.key(Some("SPD"), Some("145"), &seg_acc),
         key("HDG", "270"),

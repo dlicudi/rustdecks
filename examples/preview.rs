@@ -42,13 +42,26 @@ fn main() {
     save(&format!("{dir}/key_com.png"), 90, 90, &r.key(Some("ACTIVE"), Some("121.300"), &s));
     save(&format!("{dir}/ann_on.png"), 90, 90, &r.annunciator("BAT 1", true, [40, 200, 60], &s));
     save(&format!("{dir}/ann_off.png"), 90, 90, &r.annunciator("BAT 1", false, [40, 200, 60], &s));
+    // Long label: must shrink to fit inside the rounded tile.
+    save(&format!("{dir}/ann_long.png"), 90, 90, &r.annunciator("AVIONICS", true, [0, 191, 255], &s));
+
+    // Label-only keys: with an action they render as raised button plates
+    // (accent-tinted when set, latched while a finger holds them); an inert
+    // one (a page cluster's current tab) as the same button latched in.
+    save(&format!("{dir}/btn_master.png"), 90, 90, &r.key(Some("MASTER"), None, &Style { pressable: false, accent: Some([40, 90, 220]), ..s }));
+    save(&format!("{dir}/btn_lights.png"), 90, 90, &r.key(Some("LIGHTS"), None, &Style { accent: Some([230, 210, 40]), ..s }));
+    save(&format!("{dir}/btn_held.png"), 90, 90, &r.key(Some("LIGHTS"), None, &Style { pressed: true, accent: Some([230, 210, 40]), ..s }));
+    save(&format!("{dir}/btn_ground.png"), 90, 90, &r.key(Some("GROUND"), None, &s));
+    save(&format!("{dir}/btn_flaps.png"), 90, 90, &r.key(Some("FLAPS UP"), None, &s));
     let glyph = icon_glyph("engine").unwrap();
     save(&format!("{dir}/icon.png"), 90, 90, &r.icon_key(glyph, Some("ENG"), &s));
 
-    // New visuals: 7-segment readout, and an accent-barred key.
-    let seg = Style { seven_seg: true, ..s };
-    save(&format!("{dir}/key_seg.png"), 90, 90, &r.key(Some("STBY"), Some("121.300"), &seg));
-    save(&format!("{dir}/key_squawk.png"), 90, 90, &r.key(Some("SQUAWK"), Some("1200"), &seg));
+    // More value readouts (all values render on the segment face), and accents.
+    save(&format!("{dir}/key_seg.png"), 90, 90, &r.key(Some("STBY"), Some("121.300"), &s));
+    save(&format!("{dir}/key_squawk.png"), 90, 90, &r.key(Some("SQUAWK"), Some("1200"), &s));
+    // Units and literals set smaller in the label face beside the digits.
+    save(&format!("{dir}/key_pct.png"), 90, 90, &r.key(Some("THR"), Some("80%"), &s));
+    save(&format!("{dir}/key_ft.png"), 90, 90, &r.key(Some("ALT"), Some("5500 ft"), &s));
     let accent = Style { accent: Some([40, 200, 60]), ..s };
     save(&format!("{dir}/key_accent.png"), 90, 90, &r.key(Some("SPD"), Some("145"), &accent));
     let icon_accent = Style { accent: Some([230, 210, 40]), ..s };
