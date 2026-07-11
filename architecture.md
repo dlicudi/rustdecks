@@ -3,7 +3,7 @@
 rustdecks is a single-process controller that sits between a **Loupedeck Live**
 (USB serial) and **X-Plane 12** (Web API). It translates deck input into sim
 commands, and sim value changes into deck redraws. No async runtime: the
-concurrency is three OS threads joined by one channel.
+concurrency is a handful of OS threads joined by one channel.
 
 ## Data flow
 
@@ -11,13 +11,15 @@ concurrency is three OS threads joined by one channel.
 graph LR
   subgraph Threads
     DEV[device reader thread<br/>serial -> Event]
+    CONN[sim connector thread<br/>connects with backoff]
     WS[sim WebSocket thread<br/>dataref values -> Update]
     TUI[TUI keyboard thread<br/>optional, injected Event]
   end
 
-  DEV -->|Input| CH(((unified mpsc channel<br/>AppEvent)))
-  WS  -->|Data|  CH
-  TUI -->|Input| CH
+  DEV  -->|Input| CH(((unified mpsc channel<br/>AppEvent)))
+  CONN -->|SimUp| CH
+  WS   -->|Data / SimDown| CH
+  TUI  -->|Input| CH
 
   CH --> MAIN[main thread: block, drain burst,<br/>redraw only changed surfaces]
 
@@ -43,7 +45,10 @@ graph LR
 ## The main loop
 
 The device-read thread and the sim WebSocket thread each forward into one
-`mpsc` channel of `AppEvent` (`Input` or `Data`). The main thread:
+`mpsc` channel of `AppEvent` (`Input`, `Data`, `SimUp`, `SimDown`). The sim
+session is supervised: a connector thread (re)connects with exponential backoff
+and delivers each session as `SimUp`; when the WebSocket dies the watcher
+signals `SimDown` and a new connector spawns. The main thread:
 
 1. **blocks** on the channel, then **drains** the rest of the burst with
    `try_recv` so a flurry of dataref updates collapses into one redraw pass;
@@ -58,7 +63,10 @@ The device-read thread and the sim WebSocket thread each forward into one
 
 Both the sim and the deck are **optional at startup**: without the deck the TUI
 can drive a virtual one; without the sim the deck still renders icons, labels,
-nav and LEDs, and live values simply stay blank. Dataref and command ids
-resolved over REST are cached so each name is looked up once. The project is
+nav and LEDs, and live values simply stay blank until the connector finds it —
+X-Plane can start after rustdecks, quit, and come back without a restart (on
+reconnect the id caches are cleared and the current page re-resolved, since an
+X-Plane restart invalidates every id). Dataref and command ids resolved over
+REST are cached so each name is looked up once per session. The project is
 deliberately small — Loupedeck Live only, no web decks, no async runtime — and
 new capability is added in small reviewable increments rather than speculatively.

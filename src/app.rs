@@ -4,6 +4,10 @@
 //! Threading: the device-read thread and the sim WebSocket thread each forward
 //! into one unified channel; the main thread blocks on it, coalesces bursts,
 //! and redraws only surfaces whose displayed text actually changed.
+//!
+//! The sim connection is supervised: a connector thread (re)establishes the
+//! session with backoff and delivers it as an event, so X-Plane can start
+//! after rustdecks, quit, and come back without a restart.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver};
@@ -22,6 +26,10 @@ const EVENT_LOG: usize = 12;
 enum AppEvent {
     Input(Event),
     Data(Update),
+    /// A (re)connected sim session, delivered by the connector thread.
+    SimUp(Sim, Receiver<Update>),
+    /// The sim WebSocket thread exited; the session is gone.
+    SimDown,
 }
 
 /// Run normally (drives the physical deck only).
@@ -86,23 +94,10 @@ fn run_inner(
     } else {
         profile.sim.host.clone()
     };
-    // The deck still renders (icons, labels, nav, LEDs) without the sim, so a
-    // failed connect is a warning, not a fatal error — live values just stay blank.
-    let (sim, updates) = match Sim::connect(&host, profile.sim.port) {
-        Ok((s, rx)) => {
-            if verbose { println!("sim: Web API connected"); }
-            (Some(s), rx)
-        }
-        Err(e) => {
-            if verbose { eprintln!("sim: not connected ({e}); running without live data"); }
-            let (_dead, rx) = mpsc::channel(); // never fires
-            (None, rx)
-        }
-    };
-    let sim_status = match &sim {
-        Some(_) => format!("connected {host}"),
-        None => "offline".to_string(),
-    };
+    // The deck still renders (icons, labels, nav, LEDs) without the sim, so we
+    // never block on it: a connector thread delivers each session as a SimUp
+    // event, retrying with backoff whenever the connection is missing or lost.
+    if verbose { println!("sim: connecting {host}:{}", profile.sim.port); }
 
     let renderer = Renderer::new()?;
 
@@ -114,15 +109,15 @@ fn run_inner(
         thread::spawn(move || reader.run(dev_tx));
     }
     forward(dev_rx, tx.clone(), AppEvent::Input);
-    forward(updates, tx.clone(), AppEvent::Data);
+    spawn_sim_connector(host.clone(), profile.sim.port, tx.clone());
     if let Some(inject) = inject {
-        forward(inject, tx, AppEvent::Input); // TUI keyboard -> synthetic input
+        forward(inject, tx.clone(), AppEvent::Input); // TUI keyboard -> synthetic input
     }
 
     let mut app = App {
         profile,
         device,
-        sim,
+        sim: None,
         renderer,
         values: HashMap::new(),
         dr_ids: HashMap::new(),
@@ -138,7 +133,9 @@ fn run_inner(
         mirror,
         events: VecDeque::new(),
         device_status,
-        sim_status,
+        sim_status: format!("connecting {host}"),
+        sim_host: host,
+        tx,
         updates: 0,
         total_updates: 0,
         rate: 0.0,
@@ -184,6 +181,35 @@ fn forward<T: Send + 'static>(
     });
 }
 
+/// Forward sim value updates into the app channel; when the stream ends (the
+/// WebSocket thread exited), signal SimDown so the app starts reconnecting.
+fn watch_sim(updates: Receiver<Update>, tx: mpsc::Sender<AppEvent>) {
+    thread::spawn(move || {
+        for up in updates {
+            if tx.send(AppEvent::Data(up)).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(AppEvent::SimDown);
+    });
+}
+
+/// Connect to the sim, retrying with exponential backoff, and deliver the
+/// session as a SimUp event. One-shot: the thread exits once it connects.
+fn spawn_sim_connector(host: String, port: u16, tx: mpsc::Sender<AppEvent>) {
+    thread::spawn(move || {
+        let mut delay = Duration::from_secs(1);
+        loop {
+            if let Ok((sim, updates)) = Sim::connect(&host, port) {
+                let _ = tx.send(AppEvent::SimUp(sim, updates));
+                return;
+            }
+            thread::sleep(delay);
+            delay = (delay * 2).min(Duration::from_secs(10));
+        }
+    });
+}
+
 /// A surface that can show text, for change-tracking. Side strips track per row.
 #[derive(PartialEq, Eq, Hash, Clone, Copy)]
 enum Surface {
@@ -198,8 +224,8 @@ struct App {
     sim: Option<Sim>,
     renderer: Renderer,
     values: HashMap<i64, DataValue>,
-    dr_ids: HashMap<String, Option<i64>>,
-    cmd_ids: HashMap<String, Option<i64>>,
+    dr_ids: HashMap<String, i64>,
+    cmd_ids: HashMap<String, i64>,
     current_page: String,
     pending_page: Option<String>,
     /// Current page's encoders/leds, profile defaults merged with page overrides.
@@ -215,6 +241,11 @@ struct App {
     events: VecDeque<String>,
     device_status: String,
     sim_status: String,
+    /// Resolved sim host, kept for reconnects and status lines.
+    sim_host: String,
+    /// Handle back into the unified channel, for wiring up sim sessions that
+    /// arrive after startup (update watching + reconnect).
+    tx: mpsc::Sender<AppEvent>,
     /// Throughput metering for the TUI: dataref updates in, redraws pushed out.
     updates: u64,
     total_updates: u64,
@@ -234,7 +265,38 @@ impl App {
                 self.updates += 1;
                 self.total_updates += 1;
             }
+            AppEvent::SimUp(sim, updates) => self.sim_up(sim, updates),
+            AppEvent::SimDown => self.sim_down(),
         }
+    }
+
+    /// Adopt a fresh sim session, then re-run the current page so dataref and
+    /// command ids are re-resolved and subscriptions re-established (an X-Plane
+    /// restart invalidates every previously resolved id).
+    fn sim_up(&mut self, sim: Sim, updates: Receiver<Update>) {
+        watch_sim(updates, self.tx.clone());
+        self.sim = Some(sim);
+        self.dr_ids.clear();
+        self.cmd_ids.clear();
+        self.values.clear();
+        self.sim_status = format!("connected {}", self.sim_host);
+        self.pending_page = Some(self.current_page.clone());
+        if self.mirror.is_none() {
+            println!("sim: Web API connected");
+        }
+        self.log_line("sim connected".to_string());
+    }
+
+    /// The sim WebSocket died: blank the stale values and start reconnecting.
+    fn sim_down(&mut self) {
+        self.sim = None;
+        self.values.clear();
+        self.sim_status = format!("reconnecting {}", self.sim_host);
+        spawn_sim_connector(self.sim_host.clone(), self.profile.sim.port, self.tx.clone());
+        if self.mirror.is_none() {
+            eprintln!("sim: connection lost; reconnecting");
+        }
+        self.log_line("sim lost".to_string());
     }
 
     fn handle_input(&mut self, e: Event) {
@@ -479,7 +541,7 @@ impl App {
     fn value_number(&self, draw: &Draw) -> Option<f64> {
         let vref = draw.value.as_ref()?;
         let (name, index) = sim::split_ref(vref);
-        let id = (*self.dr_ids.get(name)?)?;
+        let id = *self.dr_ids.get(name)?;
         let raw = self.values.get(&id)?.scalar(index)?;
         Some(raw * draw.scale.unwrap_or(1.0) + draw.offset.unwrap_or(0.0))
     }
@@ -503,32 +565,31 @@ impl App {
         keys.chain(encs).filter_map(|d| d.value.clone()).collect()
     }
 
+    // Resolution caches hold only successes: a failed lookup (sim away, or
+    // X-Plane still loading so the name isn't registered yet) is retried on
+    // the next page load or key press instead of blanking for the session.
+
     fn dataref_id(&mut self, name: &str) -> Option<i64> {
-        if let Some(cached) = self.dr_ids.get(name) {
-            return *cached;
+        if let Some(id) = self.dr_ids.get(name) {
+            return Some(*id);
         }
-        let sim = self.sim.as_ref()?; // no sim -> unresolved, don't cache
-        let id = sim.dataref(name).map(|m| m.id);
+        let id = self.sim.as_ref()?.dataref(name)?.id;
         self.dr_ids.insert(name.to_string(), id);
-        id
+        Some(id)
     }
 
     fn command_id(&mut self, name: &str) -> Option<i64> {
-        if let Some(cached) = self.cmd_ids.get(name) {
-            return *cached;
+        if let Some(id) = self.cmd_ids.get(name) {
+            return Some(*id);
         }
-        let sim = self.sim.as_ref()?;
-        let id = sim.command(name);
+        let id = self.sim.as_ref()?.command(name)?;
         self.cmd_ids.insert(name.to_string(), id);
-        id
+        Some(id)
     }
 
     // --- TUI mirror ---
 
     fn log_event(&mut self, e: Event) {
-        if self.mirror.is_none() {
-            return;
-        }
         let line = match e {
             Event::Key { index, pressed } => format!("key {index} {}", down(pressed)),
             Event::EncoderTurn { index, clockwise } => {
@@ -537,6 +598,14 @@ impl App {
             Event::EncoderPress { index, pressed } => format!("e{index} push {}", down(pressed)),
             Event::Button { index, pressed } => format!("b{index} {}", down(pressed)),
         };
+        self.log_line(line);
+    }
+
+    /// Append to the TUI event log (no-op when no mirror is attached).
+    fn log_line(&mut self, line: String) {
+        if self.mirror.is_none() {
+            return;
+        }
         if self.events.len() == EVENT_LOG {
             self.events.pop_front();
         }
@@ -631,10 +700,8 @@ impl App {
     fn dataref_views(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for (name, id) in &self.dr_ids {
-            if let Some(value) = id.and_then(|i| self.values.get(&i)) {
-                if let Some(v) = value.scalar(None) {
-                    out.push((name.clone(), format!("{v:.2}")));
-                }
+            if let Some(v) = self.values.get(id).and_then(|value| value.scalar(None)) {
+                out.push((name.clone(), format!("{v:.2}")));
             }
         }
         out.sort();
@@ -717,6 +784,53 @@ fn bare(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Full sim session cycle against a fake WebSocket server: connect, receive
+    /// an update, lose the server (SimDown), reconnect (SimUp again).
+    #[test]
+    fn sim_reconnect_cycle() {
+        use std::net::TcpListener;
+        use tungstenite::Message;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (conn_tx, conn_rx) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                // REST probes (plain HTTP GETs) fail the WS handshake and drop.
+                if let Ok(ws) = tungstenite::accept(stream) {
+                    if conn_tx.send(ws).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+
+        let recv = |rx: &Receiver<AppEvent>| rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let (tx, rx) = mpsc::channel::<AppEvent>();
+        spawn_sim_connector("127.0.0.1".to_string(), port, tx.clone());
+
+        // First session comes up; hold the handle so the WS thread stays alive.
+        let AppEvent::SimUp(_sim, updates) = recv(&rx) else { panic!("expected SimUp") };
+        watch_sim(updates, tx.clone());
+        let mut server_ws = conn_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        // Updates flow through as Data events.
+        let text = r#"{"type":"dataref_update_values","data":{"7":1.5}}"#;
+        server_ws.send(Message::Text(text.into())).unwrap();
+        let AppEvent::Data(up) = recv(&rx) else { panic!("expected Data") };
+        assert_eq!(up.id, 7);
+        assert_eq!(up.value.scalar(None), Some(1.5));
+
+        // Server drops the connection -> the watcher signals SimDown.
+        drop(server_ws);
+        let AppEvent::SimDown = recv(&rx) else { panic!("expected SimDown") };
+
+        // A fresh connector (what sim_down spawns) finds the sim again.
+        spawn_sim_connector("127.0.0.1".to_string(), port, tx);
+        let AppEvent::SimUp(..) = recv(&rx) else { panic!("expected second SimUp") };
+    }
 
     #[test]
     fn formatting() {
