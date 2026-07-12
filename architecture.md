@@ -11,12 +11,14 @@ concurrency is a handful of OS threads joined by one channel.
 graph LR
   subgraph Threads
     DEV[device reader thread<br/>serial -> Event]
+    DCONN[device connector thread<br/>connects with backoff]
     CONN[sim connector thread<br/>connects with backoff]
     WS[sim WebSocket thread<br/>dataref values -> Update]
     TUI[TUI keyboard thread<br/>optional, injected Event]
   end
 
-  DEV  -->|Input| CH(((unified mpsc channel<br/>AppEvent)))
+  DEV  -->|Input / DeviceDown| CH(((unified mpsc channel<br/>AppEvent)))
+  DCONN -->|DeviceUp| CH
   CONN -->|SimUp| CH
   WS   -->|Data / SimDown| CH
   TUI  -->|Input| CH
@@ -45,15 +47,19 @@ graph LR
 ## The main loop
 
 The device-read thread and the sim WebSocket thread each forward into one
-`mpsc` channel of `AppEvent` (`Input`, `Data`, `SimUp`, `SimDown`). The sim
-session is supervised: a connector thread (re)connects with exponential backoff
-and delivers each session as `SimUp`; when the WebSocket dies the watcher
-signals `SimDown` and a new connector spawns. The main thread:
+`mpsc` channel of `AppEvent` (`Input`, `Data`, `SimUp`/`SimDown`,
+`DeviceUp`/`DeviceDown`). Both connections are supervised the same way: a
+connector thread (re)connects with exponential backoff and delivers each
+session as an up event; when the WebSocket or serial reader dies the watcher
+signals the down event and a new connector spawns. The main thread:
 
 1. **blocks** on the channel, then **drains** the rest of the burst with
    `try_recv` so a flurry of dataref updates collapses into one redraw pass;
 2. applies each event — input becomes an `Action` (`command` / `page` /
-   `set-dataref`), data updates the values map keyed by the REST-resolved id;
+   `set-dataref`), data updates the values map keyed by the REST-resolved id
+   (a key with a `long_press` bound fires on release instead of touch, picking
+   the short or long action by hold duration; a `hold` key keeps its command
+   active from touch to release, like a starter cranking while held);
 3. either loads a new page (if an action requested one) or **redraws only the
    surfaces whose displayed text actually changed** (tracked per key and per
    side-strip row);
@@ -66,7 +72,9 @@ can drive a virtual one; without the sim the deck still renders icons, labels,
 nav and LEDs, and live values simply stay blank until the connector finds it —
 X-Plane can start after rustdecks, quit, and come back without a restart (on
 reconnect the id caches are cleared and the current page re-resolved, since an
-X-Plane restart invalidates every id). Dataref and command ids resolved over
+X-Plane restart invalidates every id). The deck gets the same treatment:
+unplug it and a connector waits for it to return, then reloads the current
+page so LEDs and every surface repaint. Dataref and command ids resolved over
 REST are cached so each name is looked up once per session. The project is
 deliberately small — Loupedeck Live only, no web decks, no async runtime — and
 new capability is added in small reviewable increments rather than speculatively.

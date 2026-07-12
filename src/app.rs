@@ -5,9 +5,10 @@
 //! into one unified channel; the main thread blocks on it, coalesces bursts,
 //! and redraws only surfaces whose displayed text actually changed.
 //!
-//! The sim connection is supervised: a connector thread (re)establishes the
+//! Both connections are supervised: a connector thread (re)establishes the
 //! session with backoff and delivers it as an event, so X-Plane can start
-//! after rustdecks, quit, and come back without a restart.
+//! after rustdecks, quit, and come back without a restart — and the deck can
+//! be unplugged and replugged the same way.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{self, Receiver};
@@ -15,13 +16,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::{Action, Device, Draw, Encoder, Led, Profile};
-use crate::device::{Event, LoupedeckLive};
+use crate::device::{Event, LoupedeckLive, Reader};
 use crate::mirror::{Cell, DeckState, KeyKind, KeyView, LedView, SharedDeck};
 use crate::render::{self, Renderer, Style};
 use crate::sim::{self, DataValue, Sim, Update};
 
 /// Most recent input events kept for the TUI mirror.
 const EVENT_LOG: usize = 12;
+
+/// A key held at least this long fires its `long_press` action on release.
+const LONG_PRESS: Duration = Duration::from_millis(500);
 
 enum AppEvent {
     Input(Event),
@@ -30,6 +34,10 @@ enum AppEvent {
     SimUp(Sim, Receiver<Update>),
     /// The sim WebSocket thread exited; the session is gone.
     SimDown,
+    /// A (re)connected deck (and its port), delivered by the connector thread.
+    DeviceUp(LoupedeckLive, String),
+    /// The device reader thread exited; the deck is gone.
+    DeviceDown,
 }
 
 /// Run normally (drives the physical deck only).
@@ -103,47 +111,17 @@ fn run_inner(
 
     // --- Unified event channel ---
     let (tx, rx) = mpsc::channel::<AppEvent>();
-    let (dev_tx, dev_rx) = mpsc::channel();
-    if let Some(d) = &device {
-        let reader = d.reader().map_err(|e| e.to_string())?;
-        thread::spawn(move || reader.run(dev_tx));
+    match &device {
+        Some(d) => watch_device(d.reader().map_err(|e| e.to_string())?, tx.clone()),
+        // Virtual-deck mode: adopt a deck plugged in later.
+        None => spawn_device_connector(tx.clone()),
     }
-    forward(dev_rx, tx.clone(), AppEvent::Input);
     spawn_sim_connector(host.clone(), profile.sim.port, tx.clone());
     if let Some(inject) = inject {
         forward(inject, tx.clone(), AppEvent::Input); // TUI keyboard -> synthetic input
     }
 
-    let mut app = App {
-        profile,
-        device,
-        sim: None,
-        renderer,
-        values: HashMap::new(),
-        dr_ids: HashMap::new(),
-        cmd_ids: HashMap::new(),
-        current_page: String::new(),
-        pending_page: None,
-        eff_encoders: HashMap::new(),
-        eff_leds: HashMap::new(),
-        key_pressed: [false; 12],
-        enc_pressed: [false; 6],
-        btn_pressed: [false; 8],
-        last: HashMap::new(),
-        mirror,
-        events: VecDeque::new(),
-        device_status,
-        sim_status: format!("connecting {host}"),
-        sim_host: host,
-        tx,
-        updates: 0,
-        total_updates: 0,
-        rate: 0.0,
-        redraws: 0,
-        total_redraws: 0,
-        redraw_rate: 0.0,
-        window: Instant::now(),
-    };
+    let mut app = App::new(profile, renderer, device, device_status, mirror, host, tx);
 
     let home = app.profile.home.clone();
     app.load_page(&home);
@@ -177,6 +155,40 @@ fn forward<T: Send + 'static>(
             if tx.send(wrap(item)).is_err() {
                 break;
             }
+        }
+    });
+}
+
+/// Run the device reader on its own thread, forwarding input into the app
+/// channel; when the reader exits (port gone), signal DeviceDown so the app
+/// starts reconnecting.
+fn watch_device(reader: Reader, tx: mpsc::Sender<AppEvent>) {
+    thread::spawn(move || {
+        let (dev_tx, dev_rx) = mpsc::channel();
+        thread::spawn(move || reader.run(dev_tx));
+        for ev in dev_rx {
+            if tx.send(AppEvent::Input(ev)).is_err() {
+                return;
+            }
+        }
+        let _ = tx.send(AppEvent::DeviceDown);
+    });
+}
+
+/// Find and connect a Loupedeck, retrying with backoff, and deliver it as a
+/// DeviceUp event. One-shot: the thread exits once it connects.
+fn spawn_device_connector(tx: mpsc::Sender<AppEvent>) {
+    thread::spawn(move || {
+        let mut delay = Duration::from_secs(1);
+        loop {
+            if let Some(port) = LoupedeckLive::find_port() {
+                if let Ok(d) = LoupedeckLive::connect(&port) {
+                    let _ = tx.send(AppEvent::DeviceUp(d, port));
+                    return;
+                }
+            }
+            thread::sleep(delay);
+            delay = (delay * 2).min(Duration::from_secs(10));
         }
     });
 }
@@ -232,6 +244,12 @@ struct App {
     eff_encoders: HashMap<String, Encoder>,
     eff_leds: HashMap<String, Led>,
     key_pressed: [bool; 12],
+    /// When a held key has a `long_press` bound: the press time, so the
+    /// release can pick between the short and long action.
+    key_down: [Option<Instant>; 12],
+    /// The command a `hold` key began on touch, ended on release. Kept by
+    /// name so the release finds it even if the page changed mid-hold.
+    key_hold: [Option<String>; 12],
     enc_pressed: [bool; 6],
     btn_pressed: [bool; 8],
     /// Last rendered text content per surface, to suppress redundant redraws.
@@ -257,6 +275,50 @@ struct App {
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        profile: Profile,
+        renderer: Renderer,
+        device: Option<LoupedeckLive>,
+        device_status: String,
+        mirror: Option<SharedDeck>,
+        sim_host: String,
+        tx: mpsc::Sender<AppEvent>,
+    ) -> App {
+        App {
+            profile,
+            device,
+            sim: None,
+            renderer,
+            values: HashMap::new(),
+            dr_ids: HashMap::new(),
+            cmd_ids: HashMap::new(),
+            current_page: String::new(),
+            pending_page: None,
+            eff_encoders: HashMap::new(),
+            eff_leds: HashMap::new(),
+            key_pressed: [false; 12],
+            key_down: [None; 12],
+            key_hold: std::array::from_fn(|_| None),
+            enc_pressed: [false; 6],
+            btn_pressed: [false; 8],
+            last: HashMap::new(),
+            mirror,
+            events: VecDeque::new(),
+            device_status,
+            sim_status: format!("connecting {sim_host}"),
+            sim_host,
+            tx,
+            updates: 0,
+            total_updates: 0,
+            rate: 0.0,
+            redraws: 0,
+            total_redraws: 0,
+            redraw_rate: 0.0,
+            window: Instant::now(),
+        }
+    }
+
     fn apply(&mut self, ev: AppEvent) {
         match ev {
             AppEvent::Input(e) => self.handle_input(e),
@@ -267,6 +329,8 @@ impl App {
             }
             AppEvent::SimUp(sim, updates) => self.sim_up(sim, updates),
             AppEvent::SimDown => self.sim_down(),
+            AppEvent::DeviceUp(device, port) => self.device_up(device, port),
+            AppEvent::DeviceDown => self.device_down(),
         }
     }
 
@@ -287,6 +351,40 @@ impl App {
         self.log_line("sim connected".to_string());
     }
 
+    /// Adopt a (re)plugged deck: wire its reader in, restore brightness, and
+    /// reload the current page so LEDs and every surface repaint.
+    fn device_up(&mut self, mut device: LoupedeckLive, port: String) {
+        match device.reader() {
+            Ok(r) => watch_device(r, self.tx.clone()),
+            Err(e) => {
+                if self.mirror.is_none() {
+                    eprintln!("device: reader failed ({e}); retrying");
+                }
+                spawn_device_connector(self.tx.clone());
+                return;
+            }
+        }
+        let _ = device.set_brightness(self.profile.brightness);
+        self.device = Some(device);
+        self.device_status = format!("connected {port}");
+        self.pending_page = Some(self.current_page.clone());
+        if self.mirror.is_none() {
+            println!("device: connected at {port}");
+        }
+        self.log_line("device connected".to_string());
+    }
+
+    /// The deck was unplugged: drop the handle and start reconnecting.
+    fn device_down(&mut self) {
+        self.device = None;
+        self.device_status = "reconnecting".to_string();
+        spawn_device_connector(self.tx.clone());
+        if self.mirror.is_none() {
+            eprintln!("device: connection lost; reconnecting");
+        }
+        self.log_line("device lost".to_string());
+    }
+
     /// The sim WebSocket died: blank the stale values and start reconnecting.
     fn sim_down(&mut self) {
         self.sim = None;
@@ -302,13 +400,7 @@ impl App {
     fn handle_input(&mut self, e: Event) {
         self.log_event(e);
         match e {
-            Event::Key { index, pressed } => {
-                if self.edge(index as usize, pressed, Input::Key) {
-                    if let Some(a) = self.key_action(index) {
-                        self.execute(a);
-                    }
-                }
-            }
+            Event::Key { index, pressed } => self.handle_key(index, pressed),
             Event::EncoderTurn { index, clockwise } => {
                 if let Some(a) = self.encoder_turn_action(index, clockwise) {
                     self.execute(a);
@@ -334,7 +426,6 @@ impl App {
     /// Track press state; return true only on a not-pressed -> pressed transition.
     fn edge(&mut self, i: usize, pressed: bool, kind: Input) -> bool {
         let state = match kind {
-            Input::Key => &mut self.key_pressed[i],
             Input::Enc => &mut self.enc_pressed[i],
             Input::Btn => &mut self.btn_pressed[i],
         };
@@ -343,10 +434,57 @@ impl App {
         rising
     }
 
+    /// A `hold` key keeps its command active from touch to release (a starter
+    /// cranking while held). A key with a `long_press` can't be disambiguated
+    /// until release: short taps fire `press`, holds past the threshold fire
+    /// `long_press`. A key with only a `press` fires instantly on touch.
+    fn handle_key(&mut self, index: u8, pressed: bool) {
+        let i = index as usize;
+        let was = self.key_pressed[i];
+        self.key_pressed[i] = pressed;
+        if pressed && !was {
+            if let Some(Action::Command { command }) = self.hold_action(index) {
+                if let Some(id) = self.command_id(&command) {
+                    if let Some(s) = self.sim.as_ref() {
+                        s.begin_command(id);
+                    }
+                }
+                self.key_hold[i] = Some(command);
+            } else if self.long_press_action(index).is_some() {
+                self.key_down[i] = Some(Instant::now());
+            } else if let Some(a) = self.key_action(index) {
+                self.execute(a);
+            }
+        } else if !pressed && was {
+            if let Some(command) = self.key_hold[i].take() {
+                if let Some(id) = self.command_id(&command) {
+                    if let Some(s) = self.sim.as_ref() {
+                        s.end_command(id);
+                    }
+                }
+            } else if let Some(at) = self.key_down[i].take() {
+                let action = if at.elapsed() >= LONG_PRESS {
+                    self.long_press_action(index)
+                } else {
+                    self.key_action(index)
+                };
+                if let Some(a) = action {
+                    self.execute(a);
+                }
+            }
+        }
+    }
+
     // --- Action lookup on the current page (cloned out to free the borrow) ---
 
     fn key_action(&self, index: u8) -> Option<Action> {
         self.page().keys.get(&index)?.press.clone()
+    }
+    fn long_press_action(&self, index: u8) -> Option<Action> {
+        self.page().keys.get(&index)?.long_press.clone()
+    }
+    fn hold_action(&self, index: u8) -> Option<Action> {
+        self.page().keys.get(&index)?.hold.clone()
     }
     fn encoder_turn_action(&self, index: u8, cw: bool) -> Option<Action> {
         let e = self.eff_encoders.get(&format!("e{index}"))?;
@@ -491,7 +629,7 @@ impl App {
             .page()
             .keys
             .get(&index)
-            .is_some_and(|k| k.press.is_some() || k.long_press.is_some());
+            .is_some_and(|k| k.press.is_some() || k.long_press.is_some() || k.hold.is_some());
         // Only buttons render press state, so value tiles don't redraw on taps.
         style.pressed = value.is_none() && self.key_pressed[index as usize];
         let content = format!(
@@ -736,7 +874,6 @@ fn cell((label, value): (String, String)) -> Cell {
 }
 
 enum Input {
-    Key,
     Enc,
     Btn,
 }
@@ -774,7 +911,7 @@ fn format_value(fmt: &str, v: f64) -> String {
         return fmt.to_string();
     };
     let spec = &fmt[a + 1..b];
-    let num = if let Some(dot) = spec.find('.') {
+    let mut num = if let Some(dot) = spec.find('.') {
         match spec[dot + 1..].trim_end_matches('f').parse::<usize>() {
             Ok(p) => format!("{v:.p$}"),
             Err(_) => bare(v),
@@ -782,6 +919,11 @@ fn format_value(fmt: &str, v: f64) -> String {
     } else {
         bare(v)
     };
+    // A value jittering a hair below zero rounds to "-0", making idle gauges
+    // flap between 0 and -0; drop the sign when no significant digit survived.
+    if num.starts_with('-') && !num.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+        num.remove(0);
+    }
     format!("{}{num}{}", &fmt[..a], &fmt[b + 1..])
 }
 
@@ -845,6 +987,72 @@ mod tests {
         let AppEvent::SimUp(..) = recv(&rx) else { panic!("expected second SimUp") };
     }
 
+    /// Long-press dispatch: a key with a `long_press` arms on touch, then
+    /// picks the short or long action by hold duration on release; a key
+    /// without one still fires instantly on touch.
+    #[test]
+    fn long_press_dispatch() {
+        let yaml = r#"
+home: main
+pages:
+  main:
+    keys:
+      0: { draw: { text: GO }, press: { page: short }, long_press: { page: long } }
+      1: { draw: { text: NOW }, press: { page: short } }
+  short: {}
+  long: {}
+"#;
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+
+        // Armed on touch, nothing fires yet; a quick release fires `press`.
+        app.handle_input(Event::Key { index: 0, pressed: true });
+        assert_eq!(app.pending_page, None);
+        app.handle_input(Event::Key { index: 0, pressed: false });
+        assert_eq!(app.pending_page.as_deref(), Some("short"));
+
+        // A hold past the threshold fires `long_press` on release.
+        app.pending_page = None;
+        app.handle_input(Event::Key { index: 0, pressed: true });
+        thread::sleep(LONG_PRESS);
+        app.handle_input(Event::Key { index: 0, pressed: false });
+        assert_eq!(app.pending_page.as_deref(), Some("long"));
+
+        // No long_press bound -> fires immediately on touch, as before.
+        app.pending_page = None;
+        app.handle_input(Event::Key { index: 1, pressed: true });
+        assert_eq!(app.pending_page.as_deref(), Some("short"));
+        app.handle_input(Event::Key { index: 1, pressed: false });
+    }
+
+    /// A `hold` key tracks its command from touch to release (the starter
+    /// case: begin on press, end on release).
+    #[test]
+    fn hold_key_tracks_command_until_release() {
+        let yaml = r#"
+home: main
+pages:
+  main:
+    keys:
+      0: { draw: { text: IGN }, hold: { command: sim/starters/engage_starter_1 } }
+"#;
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+
+        app.handle_input(Event::Key { index: 0, pressed: true });
+        assert_eq!(app.key_hold[0].as_deref(), Some("sim/starters/engage_starter_1"));
+        app.handle_input(Event::Key { index: 0, pressed: false });
+        assert_eq!(app.key_hold[0], None);
+    }
+
     #[test]
     fn formatting() {
         assert_eq!(format_value("{:.0}", 95.4), "95");
@@ -854,5 +1062,13 @@ mod tests {
         assert_eq!(format_value("{}", 24.0), "24");
         assert_eq!(format_value("{}", 24.5), "24.5");
         assert_eq!(format_value("ON", 1.0), "ON");
+        // Negative zero never shows: idle gauges must not flap between 0 and -0.
+        assert_eq!(format_value("{:.0}", -0.4), "0");
+        assert_eq!(format_value("{:.1}", -0.04), "0.0");
+        assert_eq!(format_value("{}", -0.0), "0");
+        assert_eq!(format_value("{:.0} rpm", -0.4), "0 rpm");
+        // Real negative values keep their sign.
+        assert_eq!(format_value("{:.0}", -5.4), "-5");
+        assert_eq!(format_value("{:.1}", -0.06), "-0.1");
     }
 }

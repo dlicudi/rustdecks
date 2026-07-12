@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::render;
+
 /// Top-level profile, one per YAML file.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +69,9 @@ pub struct Key {
     pub draw: Option<Draw>,
     pub press: Option<Action>,
     pub long_press: Option<Action>,
+    /// A command held active for as long as the key is held (begin on touch,
+    /// end on release) — a starter key. Exclusive with press/long_press.
+    pub hold: Option<Action>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -177,11 +182,26 @@ impl Profile {
         for action in default_actions(&self.encoders, &self.leds) {
             self.check_target("<defaults>", action)?;
         }
+        check_visuals("<defaults>", &self.encoders, &self.leds, &BTreeMap::new())?;
 
         for (name, page) in &self.pages {
-            for &idx in page.keys.keys() {
+            for (&idx, key) in &page.keys {
                 if idx > 11 {
                     return Err(format!("page `{name}`: key {idx} out of range (0..=11)"));
+                }
+                // `hold` keeps a command active while the key is held, so it
+                // can't share the key with tap actions and must be a command.
+                if key.hold.is_some() && (key.press.is_some() || key.long_press.is_some()) {
+                    return Err(format!(
+                        "page `{name}`: key {idx}: `hold` cannot be combined with `press`/`long_press`"
+                    ));
+                }
+                if let Some(a) = &key.hold {
+                    if !matches!(a, Action::Command { .. }) {
+                        return Err(format!(
+                            "page `{name}`: key {idx}: `hold` must be a command"
+                        ));
+                    }
                 }
             }
             check_ids(name, "encoder", page.encoders.keys(), 'e', 5)?;
@@ -189,6 +209,7 @@ impl Profile {
             for action in page.actions() {
                 self.check_target(name, action)?;
             }
+            check_visuals(&format!("page `{name}`"), &page.encoders, &page.leds, &page.keys)?;
         }
         Ok(())
     }
@@ -214,6 +235,57 @@ fn default_actions<'a>(
         .flat_map(|e| [e.press.as_ref(), e.turn_cw.as_ref(), e.turn_ccw.as_ref()]);
     let leds = leds.values().map(|l| l.press.as_ref());
     encs.chain(leds).flatten()
+}
+
+/// Validate every color and icon reference in a page's draws (or the profile
+/// defaults) with the renderer's own parsers, so a typo fails `check` instead
+/// of silently degrading at runtime.
+fn check_visuals(
+    ctx: &str,
+    encoders: &BTreeMap<String, Encoder>,
+    leds: &BTreeMap<String, Led>,
+    keys: &BTreeMap<u8, Key>,
+) -> Result<(), String> {
+    for (idx, key) in keys {
+        if let Some(d) = &key.draw {
+            check_draw(&format!("{ctx} key {idx}"), d)?;
+        }
+    }
+    for (id, e) in encoders {
+        if let Some(d) = &e.draw {
+            check_draw(&format!("{ctx} encoder {id}"), d)?;
+        }
+    }
+    for (id, l) in leds {
+        if let Some(c) = &l.color {
+            if render::parse_color(c).is_none() {
+                return Err(format!("{ctx} led {id}: invalid color `{c}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_draw(ctx: &str, d: &Draw) -> Result<(), String> {
+    let colors = [
+        ("text_color", &d.text_color),
+        ("bg_color", &d.bg_color),
+        ("lit_color", &d.lit_color),
+        ("accent", &d.accent),
+    ];
+    for (field, color) in colors {
+        if let Some(c) = color {
+            if render::parse_color(c).is_none() {
+                return Err(format!("{ctx}: invalid {field} `{c}`"));
+            }
+        }
+    }
+    if let Some(icon) = &d.icon {
+        if render::icon_glyph(icon).is_none() {
+            return Err(format!("{ctx}: unknown icon `{icon}`"));
+        }
+    }
+    Ok(())
 }
 
 /// Validate `eN` / `bN`-style ids against their max index.
@@ -314,6 +386,35 @@ pages:
         let yaml = "home: main\npages:\n  main:\n    encoders:\n      e9: {}\n";
         let err = Profile::parse(yaml).unwrap_err();
         assert!(err.contains("invalid encoder id"), "{err}");
+    }
+
+    #[test]
+    fn rejects_bad_color() {
+        let yaml =
+            "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: x, bg_color: blurple } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("invalid bg_color"), "{err}");
+    }
+
+    #[test]
+    fn rejects_unknown_icon() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { icon: enginee } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("unknown icon"), "{err}");
+    }
+
+    #[test]
+    fn rejects_hold_combined_with_press() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { hold: { command: a }, press: { command: b } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
+    }
+
+    #[test]
+    fn rejects_non_command_hold() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { hold: { page: main } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("must be a command"), "{err}");
     }
 
     #[test]

@@ -41,13 +41,22 @@ const HIST: usize = 120;
 /// TUI-local state not carried by the mirror snapshot.
 struct Ui {
     focus: usize, // focused encoder e0..e5 (keyboard turn/push target)
+    /// Control held by the mouse button, released on mouse-up. Holding a key
+    /// this way is how a `long_press` is exercised from the virtual deck.
+    held: Option<Held>,
     data_hist: VecDeque<u64>,
     redraw_hist: VecDeque<u64>,
 }
 
+enum Held {
+    Key(u8),
+    Button(u8),
+    Encoder(u8),
+}
+
 impl Default for Ui {
     fn default() -> Self {
-        Ui { focus: 0, data_hist: VecDeque::new(), redraw_hist: VecDeque::new() }
+        Ui { focus: 0, held: None, data_hist: VecDeque::new(), redraw_hist: VecDeque::new() }
     }
 }
 
@@ -172,14 +181,28 @@ fn handle_mouse(kind: MouseEventKind, x: u16, y: u16, l: &LayoutRects, ui: &mut 
     let in_panel = hit(l.enc_outer, x, y);
     let wheel_target = cell.or(if in_panel { Some(ui.focus) } else { None });
     match kind {
+        // Press on mouse-down, release on mouse-up, so a held button is a real
+        // hold and can trigger a key's `long_press`.
         MouseEventKind::Down(MouseButton::Left) => {
             if let Some(i) = (0..12).find(|&i| hit(l.keys[i], x, y)) {
-                press_key(inject, i as u8);
+                let _ = inject.send(DeckEvent::Key { index: i as u8, pressed: true });
+                ui.held = Some(Held::Key(i as u8));
             } else if let Some(i) = (0..8).find(|&i| hit(l.leds[i], x, y)) {
-                press_button(inject, i as u8);
+                let _ = inject.send(DeckEvent::Button { index: i as u8, pressed: true });
+                ui.held = Some(Held::Button(i as u8));
             } else if let Some(i) = cell.or(if in_panel { Some(ui.focus) } else { None }) {
                 ui.focus = i;
-                push_encoder(inject, i as u8);
+                let _ = inject.send(DeckEvent::EncoderPress { index: i as u8, pressed: true });
+                ui.held = Some(Held::Encoder(i as u8));
+            }
+        }
+        MouseEventKind::Up(MouseButton::Left) => {
+            if let Some(held) = ui.held.take() {
+                let _ = inject.send(match held {
+                    Held::Key(index) => DeckEvent::Key { index, pressed: false },
+                    Held::Button(index) => DeckEvent::Button { index, pressed: false },
+                    Held::Encoder(index) => DeckEvent::EncoderPress { index, pressed: false },
+                });
             }
         }
         MouseEventKind::ScrollUp => {

@@ -18,6 +18,11 @@ use tungstenite::Message;
 const BEACON_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 1, 1);
 const BEACON_PORT: u16 = 49707;
 const WS_READ_TIMEOUT: Duration = Duration::from_millis(50);
+/// REST lookups run on the app's main loop, so keep the worst case short:
+/// while X-Plane is still loading, every unresolved name costs one timeout.
+const REST_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long a momentary command is held active before release (see `run_command`).
+const TAP_HOLD: Duration = Duration::from_millis(50);
 
 /// Where X-Plane was found.
 #[derive(Debug, Clone)]
@@ -98,9 +103,7 @@ impl Sim {
     /// Connect to the Web API at `host`, pick the API version, and spawn the
     /// WebSocket thread. Returns the handle and the stream of value updates.
     pub fn connect(host: &str, port: u16) -> Result<(Sim, Receiver<Update>), String> {
-        let agent = ureq::builder()
-            .timeout(Duration::from_secs(5))
-            .build();
+        let agent = ureq::builder().timeout(REST_TIMEOUT).build();
         let version = detect_version(&agent, host, port);
         let rest_base = format!("http://{host}:{port}/api/{version}");
         let ws_url = format!("ws://{host}:{port}/api/{version}");
@@ -171,18 +174,51 @@ impl Sim {
         }));
     }
 
-    /// Fire a command as a momentary tap (press then release).
-    pub fn run_command(&self, id: i64) {
+    /// Begin a command and hold it active (e.g. a starter cranking while the
+    /// key is held). Pair with `end_command`; X-Plane also auto-releases every
+    /// held command if the WebSocket session drops.
+    pub fn begin_command(&self, id: i64) {
         self.send(json!({
             "type": "command_set_is_active",
             "req_id": self.next_req(),
-            "params": { "commands": [ { "id": id, "is_active": true, "duration": 0.0 } ] },
+            "params": { "commands": [ { "id": id, "is_active": true } ] },
         }));
+    }
+
+    /// End a command previously begun with `begin_command`.
+    pub fn end_command(&self, id: i64) {
         self.send(json!({
             "type": "command_set_is_active",
             "req_id": self.next_req(),
             "params": { "commands": [ { "id": id, "is_active": false } ] },
         }));
+    }
+
+    /// Fire a command as a momentary tap. X-Plane samples command state once per
+    /// frame, so a press that goes active and inactive within a single frame is
+    /// missed about half the time (measured against the live sim). Hold it
+    /// active for `TAP_HOLD` — several frames — then release, so every tap
+    /// registers while still clearing well before any humanly possible repeat
+    /// press. The release is sent from a short-lived thread rather than relying
+    /// on X-Plane's own auto-release, so a dropped `duration` can't leave the
+    /// command stuck active.
+    pub fn run_command(&self, id: i64) {
+        self.send(json!({
+            "type": "command_set_is_active",
+            "req_id": self.next_req(),
+            "params": { "commands": [ { "id": id, "is_active": true } ] },
+        }));
+        let release = json!({
+            "type": "command_set_is_active",
+            "req_id": self.next_req(),
+            "params": { "commands": [ { "id": id, "is_active": false } ] },
+        })
+        .to_string();
+        let out = self.out.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(TAP_HOLD);
+            let _ = out.send(release);
+        });
     }
 
     fn send(&self, msg: Json) {

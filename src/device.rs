@@ -194,7 +194,7 @@ impl Reader {
                 Ok(n) => {
                     self.buffer.extend_from_slice(&chunk[..n]);
                     for msg in parse_frames(&mut self.buffer) {
-                        if let Some(ev) = decode_event(&msg) {
+                        for ev in decode_events(&msg) {
                             if tx.send(ev).is_err() {
                                 return;
                             }
@@ -252,25 +252,35 @@ fn parse_frames(buffer: &mut Vec<u8>) -> Vec<Vec<u8>> {
     msgs
 }
 
-/// Decode an inbound message body (`header(2) + txn(1) + data`) into an Event.
-fn decode_event(msg: &[u8]) -> Option<Event> {
+/// Decode an inbound message body (`header(2) + txn(1) + data`) into events.
+fn decode_events(msg: &[u8]) -> Vec<Event> {
     if msg.len() < 3 {
-        return None;
+        return Vec::new();
     }
     let header = u16::from_be_bytes([msg[0], msg[1]]);
     let data = &msg[3..];
-    match header {
-        BUTTON_PRESS => button_event(*data.first()?, *data.get(1)? == 0x00),
-        KNOB_ROTATE => Some(Event::EncoderTurn {
-            // Rotation is a signed delta (+n CW, -n CCW); fast turns batch detents,
-            // so classify by sign, not an exact +1.
-            index: knob_index(*data.first()?)?,
-            clockwise: (*data.get(1)? as i8) > 0,
-        }),
+    let single = match header {
+        BUTTON_PRESS => data
+            .first()
+            .zip(data.get(1))
+            .and_then(|(&id, &state)| button_event(id, state == 0x00)),
+        KNOB_ROTATE => {
+            // Rotation is a signed detent count (+n CW, -n CCW); fast turns
+            // batch several detents into one message, so emit one event per
+            // detent and big value changes track knob speed.
+            let Some((index, &delta)) =
+                data.first().copied().and_then(knob_index).zip(data.get(1))
+            else {
+                return Vec::new();
+            };
+            let ev = Event::EncoderTurn { index, clockwise: (delta as i8) > 0 };
+            return vec![ev; (delta as i8).unsigned_abs() as usize];
+        }
         TOUCH => decode_touch(data, false),
         TOUCH_END => decode_touch(data, true),
         _ => None,
-    }
+    };
+    single.into_iter().collect()
 }
 
 /// Map a BUTTON_PRESS id: 0x01..=0x06 are knob pushes, 0x07 circle, 0x08..=0x0E numbered.
@@ -375,39 +385,40 @@ mod tests {
     fn decode_button_knob_touch() {
         // round button "1" (0x08) down -> b1
         assert_eq!(
-            decode_event(&[0x05, 0x00, 0x01, 0x08, 0x00]),
-            Some(Event::Button { index: 1, pressed: true })
+            decode_events(&[0x05, 0x00, 0x01, 0x08, 0x00]),
+            vec![Event::Button { index: 1, pressed: true }]
         );
         // circle (0x07) up -> b0 release
         assert_eq!(
-            decode_event(&[0x05, 0x00, 0x01, 0x07, 0x01]),
-            Some(Event::Button { index: 0, pressed: false })
+            decode_events(&[0x05, 0x00, 0x01, 0x07, 0x01]),
+            vec![Event::Button { index: 0, pressed: false }]
         );
         // knob push 0x01 -> e0
         assert_eq!(
-            decode_event(&[0x05, 0x00, 0x01, 0x01, 0x00]),
-            Some(Event::EncoderPress { index: 0, pressed: true })
+            decode_events(&[0x05, 0x00, 0x01, 0x01, 0x00]),
+            vec![Event::EncoderPress { index: 0, pressed: true }]
         );
         // knob rotate 0x04 clockwise -> e3 CW
         assert_eq!(
-            decode_event(&[0x05, 0x01, 0x01, 0x04, 0x01]),
-            Some(Event::EncoderTurn { index: 3, clockwise: true })
-        );
-        // fast turns batch detents: +2 is still CW, 0xFE (-2) is CCW
-        assert_eq!(
-            decode_event(&[0x05, 0x01, 0x01, 0x04, 0x02]),
-            Some(Event::EncoderTurn { index: 3, clockwise: true })
-        );
-        assert_eq!(
-            decode_event(&[0x05, 0x01, 0x01, 0x04, 0xFE]),
-            Some(Event::EncoderTurn { index: 3, clockwise: false })
+            decode_events(&[0x05, 0x01, 0x01, 0x04, 0x01]),
+            vec![Event::EncoderTurn { index: 3, clockwise: true }]
         );
         // touch at x=150 (col 1), y=95 (row 1) -> key 5
         let touch = [0x00, 0x00, 150, 0x00, 95, 0x01];
         assert_eq!(
-            decode_event(&[&[0x09, 0x4D, 0x01][..], &touch].concat()),
-            Some(Event::Key { index: 5, pressed: true })
+            decode_events(&[&[0x09, 0x4D, 0x01][..], &touch].concat()),
+            vec![Event::Key { index: 5, pressed: true }]
         );
+    }
+
+    #[test]
+    fn batched_detents_emit_one_event_each() {
+        let cw = Event::EncoderTurn { index: 3, clockwise: true };
+        let ccw = Event::EncoderTurn { index: 3, clockwise: false };
+        // +2 -> two CW events; 0xFE (-2) -> two CCW; 0 -> nothing
+        assert_eq!(decode_events(&[0x05, 0x01, 0x01, 0x04, 0x02]), vec![cw; 2]);
+        assert_eq!(decode_events(&[0x05, 0x01, 0x01, 0x04, 0xFE]), vec![ccw; 2]);
+        assert_eq!(decode_events(&[0x05, 0x01, 0x01, 0x04, 0x00]), vec![]);
     }
 
     #[test]
