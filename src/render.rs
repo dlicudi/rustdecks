@@ -268,7 +268,9 @@ impl Renderer {
         } else {
             (16, 20usize)
         };
-        let y1 = 66usize;
+        // Content stops well short of the tile bottom: the device bezel
+        // shades the screen's bottom edge at a normal viewing angle.
+        let y1 = 62usize;
         const BW: usize = 16;
         for (i, bar) in bars.iter().enumerate() {
             let cx = match bars.len() {
@@ -293,7 +295,7 @@ impl Renderer {
                 c.fill_rect(x0 + 3, y, x1 - 3, y + 1, mix(style.bg_color, [255, 255, 255], 0.30));
             }
             let readout = Style { value_color: bar.color, ..*style };
-            self.value_line_at(&mut c, &bar.text, 15.0, &readout, 84, cx, 40.0);
+            self.value_line_at(&mut c, &bar.text, 15.0, &readout, 79, cx, 40.0);
         }
         self.finish(c, style)
     }
