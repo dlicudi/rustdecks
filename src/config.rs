@@ -118,7 +118,7 @@ pub struct Draw {
     pub lit_color: Option<String>,
     /// Icon glyph name (e.g. `engine`) or hex codepoint; renders as an icon key.
     pub icon: Option<String>,
-    /// Accent bar color painted across the top of the key.
+    /// Accent bar color painted along the bottom edge of the key.
     pub accent: Option<String>,
     /// Vertical tank bars (one or two); presence switches the key to bar-gauge
     /// rendering (like the Perspective Fuel Qty box). The shared

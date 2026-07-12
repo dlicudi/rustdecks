@@ -37,7 +37,7 @@ pub struct Style {
     pub bg_color: [u8; 3],
     pub label_size: f32,
     pub value_size: f32,
-    /// Optional accent bar painted across the top of the key.
+    /// Optional accent bar painted along the bottom edge of the key.
     pub accent: Option<[u8; 3]>,
     /// Draw a 1px frame around the tile.
     pub border: bool,
@@ -142,9 +142,9 @@ impl Renderer {
             }
             return self.finish(c, style);
         }
-        let top = self.accent(&mut c, style);
+        self.accent(&mut c, style);
         if let Some(text) = label {
-            self.line(&mut c, &self.label, text, style.label_size, style.label_color, top + 18);
+            self.line(&mut c, &self.label, text, style.label_size, style.label_color, 18);
         }
         if let Some(text) = value {
             self.value_line(&mut c, text, style.value_size, style, 63);
@@ -300,14 +300,12 @@ impl Renderer {
         self.finish(c, style)
     }
 
-    /// Paint the optional accent bar; return the y where content should start.
-    fn accent(&self, c: &mut Canvas, style: &Style) -> i32 {
-        match style.accent {
-            Some(rgb) => {
-                c.fill_rect(0, 0, c.w, ACCENT_H, rgb);
-                ACCENT_H as i32 + 4
-            }
-            None => 0,
+    /// Paint the optional accent bar along the bottom edge — the bezel shades
+    /// that zone at a normal viewing angle, so it costs no content space and
+    /// still reads as a color cue.
+    fn accent(&self, c: &mut Canvas, style: &Style) {
+        if let Some(rgb) = style.accent {
+            c.fill_rect(0, c.h - ACCENT_H, c.w, c.h, rgb);
         }
     }
 

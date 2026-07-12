@@ -74,7 +74,7 @@ leds:
 
 pages:
   # Home: an icon menu mirroring the cockpitdecks index page.
-  # Each icon carries a top accent bar colour-matched to the round nav button
+  # Each icon carries an accent bar colour-matched to the round nav button
   # (b0..b7) that opens the same page, tying the screen icon to its LED.
   index:
     keys:
