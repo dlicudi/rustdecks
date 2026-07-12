@@ -44,5 +44,6 @@ Document any such compromise in a comment on the page, as `pfi` does.
 Visuals are a rustdecks theme, not per-aircraft: every value readout renders on
 the 7-segment face automatically, labels in B612 — profiles don't pick fonts.
 `Draw` also has `accent` (a colored top bar, e.g. to colour-match an index icon
-to its nav-button LED). Annunciators render as a glowing LED bar on a dark tile,
-not a full-cell flood.
+to its nav-button LED) and `dash_below` (a floor under which a readout shows
+dashes instead of a number, like a PFD tape — e.g. airspeed under 20 kt).
+Annunciators render as a glowing LED bar on a dark tile, not a full-cell flood.

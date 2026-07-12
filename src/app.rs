@@ -699,8 +699,12 @@ impl App {
     }
 
     /// The formatted display string for a draw's `value`, if data exists.
+    /// Below `dash_below` the readout is dashes, not a number (a PFD floor).
     fn value_text(&self, draw: &Draw) -> Option<String> {
         let v = self.value_number(draw)?;
+        if draw.dash_below.is_some_and(|floor| v < floor) {
+            return Some("---".to_string());
+        }
         Some(format_value(draw.format.as_deref().unwrap_or("{}"), v))
     }
 
@@ -1051,6 +1055,29 @@ pages:
         assert_eq!(app.key_hold[0].as_deref(), Some("sim/starters/engage_starter_1"));
         app.handle_input(Event::Key { index: 0, pressed: false });
         assert_eq!(app.key_hold[0], None);
+    }
+
+    /// `dash_below` shows dashes under the floor, the real number at or above.
+    #[test]
+    fn dash_below_floors_to_dashes() {
+        let yaml = concat!(
+            "home: main\npages:\n  main:\n    keys:\n",
+            "      0: { draw: { text: SPD, value: spd/kts, format: \"{:.0}\", dash_below: 20 } }\n"
+        );
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+        app.dr_ids.insert("spd/kts".to_string(), 1);
+
+        app.values.insert(1, DataValue::Num(-3.0)); // parked jitter
+        assert_eq!(app.key_view(0).value, "---");
+        app.values.insert(1, DataValue::Num(12.0)); // taxi, still below floor
+        assert_eq!(app.key_view(0).value, "---");
+        app.values.insert(1, DataValue::Num(85.0)); // flying
+        assert_eq!(app.key_view(0).value, "85");
     }
 
     #[test]

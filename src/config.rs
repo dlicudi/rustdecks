@@ -108,6 +108,10 @@ pub struct Draw {
     pub format: Option<String>,
     pub scale: Option<f64>,
     pub offset: Option<f64>,
+    /// Below this value (after scale/offset) the readout shows dashes instead
+    /// of a number, like a glass PFD that stops indicating below a floor —
+    /// e.g. airspeed under 20 kt, which otherwise jitters around zero at rest.
+    pub dash_below: Option<f64>,
     pub text_color: Option<String>,
     pub bg_color: Option<String>,
     /// Annunciator on-color; presence switches the surface to on/off rendering.
