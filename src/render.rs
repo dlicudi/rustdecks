@@ -22,9 +22,11 @@ const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/FontAwesome6-Solid.otf"
 /// of the value size (like the small unit annotations on real avionics).
 const UNIT_SCALE: f32 = 0.62;
 
-/// Tile frame and accent-bar geometry, shared by every key.
+/// Tile frame and accent-bar geometry, shared by every key. The accent runs
+/// along the bottom edge, which the bezel half-shades at a normal viewing
+/// angle — thick enough that a clear band still peeks out above the shade.
 const FRAME_COLOR: [u8; 3] = [70, 73, 84];
-const ACCENT_H: usize = 5;
+const ACCENT_H: usize = 9;
 /// Corner radius for key tiles (matches the Loupedeck's own rounded look).
 const CORNER_R: f32 = 12.0;
 
@@ -231,7 +233,7 @@ impl Renderer {
         let icon_baseline = if label.is_some() { 50 } else { 58 };
         self.line(&mut c, &self.icons, &glyph.to_string(), 46.0, [216, 222, 230], icon_baseline);
         if let Some(text) = label {
-            self.line(&mut c, &self.label, text, 13.0, style.label_color, 82);
+            self.line(&mut c, &self.label, text, 13.0, style.label_color, 78);
         }
         self.finish(c, style)
     }
