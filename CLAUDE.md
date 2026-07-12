@@ -26,6 +26,8 @@ consult these (local clones):
   the source the profiles are ported from. The SR22 lives at
   `decks/cirrus-sr22/deckconfig/loupedecklive1/<page>.yaml`; each file maps 1:1 to a
   rustdecks page (`pfi`, `engine`, `ap`, `radio_com1`, `transponder`, `fms`, …).
+  A COM+NAV merged radio layout was tried and reverted — the user prefers the
+  source's one-radio-per-page division; don't re-merge.
 
 ### Subset constraints when porting
 
