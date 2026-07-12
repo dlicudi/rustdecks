@@ -124,10 +124,10 @@ impl Renderer {
         }
         let top = self.accent(&mut c, style);
         if let Some(text) = label {
-            self.line(&mut c, &self.label, text, style.label_size, style.label_color, top + 16);
+            self.line(&mut c, &self.label, text, style.label_size, style.label_color, top + 18);
         }
         if let Some(text) = value {
-            self.value_line(&mut c, text, style.value_size, style, 58);
+            self.value_line(&mut c, text, style.value_size, style, 63);
         }
         self.finish(c, style)
     }
@@ -250,8 +250,8 @@ impl Renderer {
         for (i, cell) in cells.iter().enumerate() {
             let Some((label, value)) = cell else { continue };
             let base = (i * cell_h) as i32;
-            self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 30);
-            self.value_line(&mut c, value, STRIP_VALUE, style, base + 58);
+            self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 34);
+            self.value_line(&mut c, value, STRIP_VALUE, style, base + 63);
         }
         for i in 1..3 {
             c.fill_rect(6, i * cell_h, SIDE_W as usize - 6, i * cell_h + 1, [52, 54, 62]);
@@ -409,10 +409,15 @@ impl Canvas {
     }
 
     /// Pack to RGB565 little-endian (RRRRR GGGGGG BBBBB), 2 bytes per pixel.
+    /// Ordered 4x4 Bayer dither: the gentle tile gradients span only a few
+    /// 5/6-bit levels, so plain truncation shows as wide horizontal bands.
     fn to_rgb565_le(&self) -> Vec<u8> {
+        const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
         let mut out = Vec::with_capacity(self.px.len() * 2);
-        for &[r, g, b] in &self.px {
-            let v = ((r as u16 & 0xF8) << 8) | ((g as u16 & 0xFC) << 3) | (b as u16 >> 3);
+        for (i, &[r, g, b]) in self.px.iter().enumerate() {
+            let t = BAYER[(i / self.w) & 3][(i % self.w) & 3] as u16;
+            let d = |v: u8, step: u16| (v as u16 + t * step / 16).min(255);
+            let v = ((d(r, 8) & 0xF8) << 8) | ((d(g, 4) & 0xFC) << 3) | (d(b, 8) >> 3);
             out.push(v as u8);
             out.push((v >> 8) as u8);
         }
