@@ -668,7 +668,11 @@ impl App {
         }
 
         let label = draw.text.clone();
-        let value = self.value_text(draw);
+        // A value-bound key with no data yet shows dashes on the segment face;
+        // only keys with no binding at all render as label buttons.
+        let value = self
+            .value_text(draw)
+            .or_else(|| draw.value.as_ref().map(|_| "---".to_string()));
         let mut style = style_for(draw);
         // Label-only keys render as a raised button when something happens on
         // press; an inert one (a page cluster's current tab) renders latched in.
@@ -732,7 +736,11 @@ impl App {
     fn enc_cell(&self, index: u8) -> Option<(String, String)> {
         let draw = self.eff_encoders.get(&format!("e{index}"))?.draw.as_ref()?;
         let label = draw.text.clone().unwrap_or_default();
-        let value = self.value_text(draw).unwrap_or_default();
+        // Same rule as keys: bound but no data yet -> dashes, unbound -> blank.
+        let value = self
+            .value_text(draw)
+            .or_else(|| draw.value.as_ref().map(|_| "---".to_string()))
+            .unwrap_or_default();
         Some((label, value))
     }
 
