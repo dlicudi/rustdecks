@@ -3,7 +3,7 @@
 //! (each scaled 4x for visibility).
 
 use image::RgbImage;
-use rustdecks::render::{icon_glyph, Renderer, Style};
+use rustdecks::render::{icon_glyph, Bar, Renderer, Style, BAND_AMBER, BAND_GREEN, BAND_RED};
 
 const SCALE: u32 = 4;
 
@@ -66,6 +66,24 @@ fn main() {
     save(&format!("{dir}/key_accent.png"), 90, 90, &r.key(Some("SPD"), Some("145"), &accent));
     let icon_accent = Style { accent: Some([230, 210, 40]), ..s };
     save(&format!("{dir}/icon_accent.png"), 90, 90, &r.icon_key(glyph, Some("ENG"), &icon_accent));
+
+    // Bar-gauge keys: L/R fuel tanks (Perspective Fuel Qty box as one tile),
+    // the same tile with low tanks showing the amber/red bands, and a
+    // single-bar variant (e.g. TKS fluid).
+    let bar = |tag: Option<char>, frac: f32, text: &str, color: [u8; 3]| Bar {
+        tag,
+        frac,
+        text: text.to_string(),
+        color,
+    };
+    let fuel = [bar(Some('L'), 0.52, "24.1", BAND_GREEN), bar(Some('R'), 0.47, "21.8", BAND_GREEN)];
+    save(&format!("{dir}/bars_fuel.png"), 90, 90, &r.bar_key(Some("FUEL GAL"), &fuel, &s));
+    let low = [bar(Some('L'), 0.19, "8.7", BAND_AMBER), bar(Some('R'), 0.07, "3.4", BAND_RED)];
+    save(&format!("{dir}/bars_low.png"), 90, 90, &r.bar_key(Some("FUEL GAL"), &low, &s));
+    let accent_bars = Style { accent: Some([0, 191, 255]), ..s };
+    save(&format!("{dir}/bars_accent.png"), 90, 90, &r.bar_key(Some("FUEL GAL"), &fuel, &accent_bars));
+    let tks = [bar(None, 0.8, "3.2", BAND_GREEN)];
+    save(&format!("{dir}/bars_tks.png"), 90, 90, &r.bar_key(Some("TKS GAL"), &tks, &s));
 
     println!("wrote {dir}/*.png");
 }

@@ -120,6 +120,24 @@ pub struct Draw {
     pub icon: Option<String>,
     /// Accent bar color painted across the top of the key.
     pub accent: Option<String>,
+    /// Vertical tank bars (one or two); presence switches the key to bar-gauge
+    /// rendering (like the Perspective Fuel Qty box). The shared
+    /// `scale`/`offset`/`format` apply to every bar's value and readout.
+    pub bars: Option<Vec<BarSpec>>,
+    /// Bar full scale (after scale/offset). Required with `bars`.
+    pub max: Option<f64>,
+    /// Below this a bar and its readout turn amber; below half of it, red.
+    pub low: Option<f64>,
+}
+
+/// One tank of a bar-gauge key (`bars`), e.g. fuel L or R.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarSpec {
+    /// Dataref path for this bar's quantity.
+    pub value: String,
+    /// Single letter shown above the bar (e.g. `L`).
+    pub tag: Option<String>,
 }
 
 /// What an input does. Untagged: the present field selects the variant, so the
@@ -289,6 +307,27 @@ fn check_draw(ctx: &str, d: &Draw) -> Result<(), String> {
             return Err(format!("{ctx}: unknown icon `{icon}`"));
         }
     }
+    if let Some(bars) = &d.bars {
+        if !(1..=2).contains(&bars.len()) {
+            return Err(format!("{ctx}: `bars` must have 1 or 2 entries"));
+        }
+        if !d.max.is_some_and(|m| m > 0.0) {
+            return Err(format!("{ctx}: `bars` requires a positive `max`"));
+        }
+        // Fields that would be silently ignored are errors instead.
+        if d.value.is_some() || d.icon.is_some() || d.lit_color.is_some() || d.dash_below.is_some() {
+            return Err(format!(
+                "{ctx}: `bars` cannot be combined with `value`/`icon`/`lit_color`/`dash_below`"
+            ));
+        }
+        for bar in bars {
+            if bar.tag.as_ref().is_some_and(|t| t.chars().count() != 1) {
+                return Err(format!("{ctx}: bar `tag` must be a single character"));
+            }
+        }
+    } else if d.max.is_some() || d.low.is_some() {
+        return Err(format!("{ctx}: `max`/`low` require `bars`"));
+    }
     Ok(())
 }
 
@@ -398,6 +437,62 @@ pages:
             "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: x, bg_color: blurple } }\n";
         let err = Profile::parse(yaml).unwrap_err();
         assert!(err.contains("invalid bg_color"), "{err}");
+    }
+
+    #[test]
+    fn parses_bar_gauge_draw() {
+        let yaml = r##"
+home: main
+pages:
+  main:
+    keys:
+      0:
+        draw:
+          text: FUEL
+          max: 46
+          low: 9
+          bars:
+            - { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L }
+            - { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R }
+"##;
+        let p = Profile::parse(yaml).expect("should parse");
+        let draw = p.pages["main"].keys[&0].draw.as_ref().unwrap();
+        assert_eq!(draw.bars.as_ref().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rejects_bars_without_max() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { bars: [ { value: a } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("positive `max`"), "{err}");
+    }
+
+    #[test]
+    fn rejects_too_many_bars() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { max: 1, bars: [ { value: a }, { value: b }, { value: c } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("1 or 2"), "{err}");
+    }
+
+    #[test]
+    fn rejects_bars_combined_with_value() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { value: v, max: 1, bars: [ { value: a } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
+    }
+
+    #[test]
+    fn rejects_multichar_bar_tag() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { max: 1, bars: [ { value: a, tag: LEFT } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("single character"), "{err}");
+    }
+
+    #[test]
+    fn rejects_max_without_bars() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: x, max: 46 } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("require `bars`"), "{err}");
     }
 
     #[test]

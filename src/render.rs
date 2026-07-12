@@ -66,6 +66,26 @@ impl Default for Style {
     }
 }
 
+/// EIS band colors for bar gauges: green normal, amber low, red critical,
+/// gray when the sim has no data yet.
+pub const BAND_GREEN: [u8; 3] = [70, 200, 80];
+pub const BAND_AMBER: [u8; 3] = [235, 175, 40];
+pub const BAND_RED: [u8; 3] = [225, 60, 50];
+pub const BAND_GRAY: [u8; 3] = [120, 125, 135];
+
+/// One vertical tank in a `bar_key` gauge.
+#[derive(Debug, Clone)]
+pub struct Bar {
+    /// Small gray letter above the bar (e.g. `L`/`R`).
+    pub tag: Option<char>,
+    /// Fill fraction, 0..=1 (clamped).
+    pub frac: f32,
+    /// Seven-seg readout under the bar.
+    pub text: String,
+    /// Fill and readout color — the caller picks the green/amber/red band.
+    pub color: [u8; 3],
+}
+
 pub struct Renderer {
     label: Font,
     value: Font,
@@ -137,8 +157,24 @@ impl Renderer {
     /// reads as a gap), and anything that isn't part of the number — units like
     /// `%` or `ft`, literals like `ON` — sets smaller in the label face.
     fn value_line(&self, c: &mut Canvas, text: &str, size: f32, style: &Style, baseline: i32) {
-        let width = |s: f32| -> f32 { text.chars().map(|ch| self.value_advance(ch, s)).sum() };
+        let cx = c.w as f32 / 2.0;
         let avail = c.w as f32 - 12.0;
+        self.value_line_at(c, text, size, style, baseline, cx, avail);
+    }
+
+    /// `value_line` centered on `cx` instead of the tile: bar-gauge readouts
+    /// sit under their own bar, not the tile's midline.
+    fn value_line_at(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        size: f32,
+        style: &Style,
+        baseline: i32,
+        cx: f32,
+        avail: f32,
+    ) {
+        let width = |s: f32| -> f32 { text.chars().map(|ch| self.value_advance(ch, s)).sum() };
         let mut size = size;
         let w = width(size);
         if w > avail && w > 0.0 {
@@ -153,7 +189,7 @@ impl Renderer {
                 glyph(c, &self.value, ch, size, at + 1.0, baseline, color);
             }
         };
-        let mut pen = ((c.w as f32 - width(size)) / 2.0).max(0.0);
+        let mut pen = (cx - width(size) / 2.0).max(0.0);
         for ch in text.chars() {
             let adv = self.value_advance(ch, size);
             if ch.is_ascii_digit() {
@@ -216,6 +252,52 @@ impl Renderer {
         self.finish(c, style)
     }
 
+    /// Render a 90x90 bar-gauge key: one or two vertical tanks with a small
+    /// tag letter above each and a seven-seg readout beneath — the Perspective
+    /// Fuel Qty / TKS boxes shrunk to a tile. The caller picks each fill color
+    /// (the green/amber/red band), and the readout renders in the same color
+    /// so the EIS color language carries through.
+    pub fn bar_key(&self, label: Option<&str>, bars: &[Bar], style: &Style) -> Vec<u8> {
+        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
+        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
+        self.accent(&mut c, style);
+        // Tag row tucks under the label; without a label the bars grow taller.
+        let (tag_base, y0) = if let Some(text) = label {
+            self.line(&mut c, &self.label, text, 12.0, style.label_color, 14);
+            (29, 33usize)
+        } else {
+            (16, 20usize)
+        };
+        let y1 = 66usize;
+        const BW: usize = 16;
+        for (i, bar) in bars.iter().enumerate() {
+            let cx = match bars.len() {
+                1 => 45.0f32,
+                _ => 27.0 + 36.0 * i as f32,
+            };
+            if let Some(tag) = bar.tag {
+                self.line_at(&mut c, &self.label, &tag.to_string(), 11.0, [130, 135, 145], tag_base, cx);
+            }
+            // Track: a lighter outline pill with a darker well inset 1px.
+            let (x0, x1) = (cx as usize - BW / 2, cx as usize + BW / 2);
+            c.pill(x0, y0, x1, y1, 3.0, mix(style.bg_color, [255, 255, 255], 0.18), 0.0);
+            c.pill(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 2.5, mix(style.bg_color, [255, 255, 255], 0.04), 0.0);
+            let frac = bar.frac.clamp(0.0, 1.0);
+            let h = (frac * (y1 - y0 - 2) as f32).round() as usize;
+            if h > 0 {
+                c.pill(x0 + 1, y1 - 1 - h, x1 - 1, y1 - 1, 2.0, bar.color, 0.0);
+            }
+            // Quarter ticks over track and fill alike, like the box's scale.
+            for q in [0.25f32, 0.5, 0.75] {
+                let y = y1 - 1 - (q * (y1 - y0 - 2) as f32) as usize;
+                c.fill_rect(x0 + 3, y, x1 - 3, y + 1, mix(style.bg_color, [255, 255, 255], 0.30));
+            }
+            let readout = Style { value_color: bar.color, ..*style };
+            self.value_line_at(&mut c, &bar.text, 15.0, &readout, 84, cx, 40.0);
+        }
+        self.finish(c, style)
+    }
+
     /// Paint the optional accent bar; return the y where content should start.
     fn accent(&self, c: &mut Canvas, style: &Style) -> i32 {
         match style.accent {
@@ -264,13 +346,19 @@ impl Renderer {
     /// shrinking the size if the text would otherwise overflow the tile width.
     /// The margin keeps shrunk text clear of the border and rounded corners.
     fn line(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32) {
+        let cx = c.w as f32 / 2.0;
+        self.line_at(c, font, text, size, color, baseline, cx);
+    }
+
+    /// `line` centered on `cx` instead of the tile.
+    fn line_at(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32, cx: f32) {
         let size = fit(font, text, size, c.w as f32 - 12.0);
         let glyphs: Vec<_> = text
             .chars()
             .map(|ch| (ch, font.metrics(ch, size)))
             .collect();
         let total: f32 = glyphs.iter().map(|(_, m)| m.advance_width).sum();
-        let mut pen = ((c.w as f32 - total) / 2.0).max(0.0);
+        let mut pen = (cx - total / 2.0).max(0.0);
         for (ch, m) in glyphs {
             let (metrics, bitmap) = font.rasterize(ch, size);
             let gx = (pen + metrics.xmin as f32).round() as i32;
@@ -538,6 +626,17 @@ mod tests {
     fn key_buffer_has_correct_size() {
         let r = Renderer::new().unwrap();
         let buf = r.key(Some("GEN"), Some("123"), &Style::default());
+        assert_eq!(buf.len(), 90 * 90 * 2);
+    }
+
+    #[test]
+    fn bar_key_has_correct_size() {
+        let r = Renderer::new().unwrap();
+        let bars = [
+            Bar { tag: Some('L'), frac: 0.5, text: "24.1".into(), color: BAND_GREEN },
+            Bar { tag: Some('R'), frac: 1.2, text: "55".into(), color: BAND_RED }, // frac clamps
+        ];
+        let buf = r.bar_key(Some("FUEL GAL"), &bars, &Style::default());
         assert_eq!(buf.len(), 90 * 90 * 2);
     }
 

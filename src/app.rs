@@ -620,6 +620,53 @@ impl App {
             return;
         }
 
+        // Bar gauge: one or two vertical tanks (e.g. fuel L/R) with readouts,
+        // banded green/amber/red against `low`; gray dashes while no data.
+        if let Some(specs) = &draw.bars {
+            let max = draw.max.unwrap_or(1.0);
+            let bars: Vec<render::Bar> = specs
+                .iter()
+                .map(|spec| {
+                    let tag = spec.tag.as_ref().and_then(|t| t.chars().next());
+                    match self.ref_number(&spec.value, draw) {
+                        Some(v) => {
+                            let low = draw.low.unwrap_or(f64::NEG_INFINITY);
+                            let color = if v < low / 2.0 {
+                                render::BAND_RED
+                            } else if v < low {
+                                render::BAND_AMBER
+                            } else {
+                                render::BAND_GREEN
+                            };
+                            let text = format_value(draw.format.as_deref().unwrap_or("{}"), v);
+                            render::Bar { tag, frac: (v / max) as f32, text, color }
+                        }
+                        None => render::Bar {
+                            tag,
+                            frac: 0.0,
+                            text: "---".to_string(),
+                            color: render::BAND_GRAY,
+                        },
+                    }
+                })
+                .collect();
+            let label = draw.text.clone();
+            // Quantize frac so sub-pixel value jitter doesn't force redraws.
+            let content: String = bars
+                .iter()
+                .map(|b| format!("G\u{0}{:?}{}{:?}{:?}", b.tag, (b.frac * 64.0).round(), b.text, b.color))
+                .chain(label.clone())
+                .collect();
+            if self.last.get(&Surface::Key(index)) == Some(&content) {
+                return;
+            }
+            let buf = self.renderer.bar_key(label.as_deref(), &bars, &style_for(draw));
+            if self.dev_draw_key(index, &buf) {
+                self.last.insert(Surface::Key(index), content);
+            }
+            return;
+        }
+
         let label = draw.text.clone();
         let value = self.value_text(draw);
         let mut style = style_for(draw);
@@ -691,7 +738,12 @@ impl App {
 
     /// The raw `value` dataref reading, scaled and offset, if data exists.
     fn value_number(&self, draw: &Draw) -> Option<f64> {
-        let vref = draw.value.as_ref()?;
+        self.ref_number(draw.value.as_ref()?, draw)
+    }
+
+    /// Any dataref reading through a draw's scale/offset — bars read several
+    /// refs through one draw's transform.
+    fn ref_number(&self, vref: &str, draw: &Draw) -> Option<f64> {
         let (name, index) = sim::split_ref(vref);
         let id = *self.dr_ids.get(name)?;
         let raw = self.values.get(&id)?.scalar(index)?;
@@ -718,7 +770,12 @@ impl App {
     fn page_value_refs(&self) -> Vec<String> {
         let keys = self.page().keys.values().filter_map(|k| k.draw.as_ref());
         let encs = self.eff_encoders.values().filter_map(|e| e.draw.as_ref());
-        keys.chain(encs).filter_map(|d| d.value.clone()).collect()
+        keys.chain(encs)
+            .flat_map(|d| {
+                let bars = d.bars.iter().flatten().map(|b| b.value.clone());
+                d.value.clone().into_iter().chain(bars)
+            })
+            .collect()
     }
 
     // Resolution caches hold only successes: a failed lookup (sim away, or

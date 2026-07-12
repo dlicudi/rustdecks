@@ -98,14 +98,17 @@ pages:
   # and key 11's gps_nav_id (a string) can't render so it shows waypoint distance.
   # Accents group the keys by system — green flight, orange engine, deepskyblue
   # fuel/electrical, magenta GPS (glass-cockpit color for GPS-derived data) —
-  # since the source's key order interleaves them.
+  # since the source's key order interleaves them. The source's FUEL L readout
+  # upgrades to the L/R bar gauge (same tile as the engine page).
   pfi:
     keys:
       0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0} kt", dash_below: 20, accent: green } }   # PFD tape floor: dashes at rest, real IAS in flight
       1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}°", accent: green } }
       2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0} ft", accent: green } }
       3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}", accent: green } }
-      4: { draw: { text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", scale: 0.3676, format: "{:.1} G", accent: deepskyblue } }   # kg -> US gal (/2.72)
+      4: { draw: { text: "FUEL GAL", scale: 0.3676, format: "{:.1}", max: 46, low: 9, accent: deepskyblue,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> US gal (/2.72)
       5: { draw: { text: EGT, value: "sim/cockpit2/engine/indicators/EGT_deg_cel[0]", format: "{:.0}°", accent: orange } }
       6: { draw: { text: "OIL T", value: "sim/cockpit2/engine/indicators/oil_temperature_deg_C[0]", format: "{:.0}°", accent: orange } }
       7: { draw: { text: AMP, value: "sim/cockpit2/electrical/battery_amps[0]", format: "{:.1} A", accent: deepskyblue } }
@@ -355,9 +358,10 @@ pages:
 
   # Engine. Multi-value source keys collapse to a primary reading. FUEL EST
   # (endurance = total fuel / flow) needs a multi-dataref formula the subset
-  # can't express, so key 8 is omitted. Fuel quantities use the source's engine-page
-  # factor (*0.264172); note the source's pfi page uses /2.72 for the same dataref,
-  # so the two pages disagree by design — each is faithful to its own source page.
+  # can't express; its key hosts the FUEL L/R bar gauge instead (the
+  # Perspective Fuel Qty box as one tile: /2.72 kg->gal, 46 gal usable per
+  # side, amber below 9 gal, red below 4.5). The source's separate FUEL L/R
+  # readout keys collapse into it, leaving 9/10 as plain tank-selector buttons.
   engine:
     keys:
       0: { draw: { text: "ENG RPM", value: "sim/cockpit2/engine/indicators/engine_speed_rpm[0]", format: "{:.0}" } }
@@ -368,8 +372,11 @@ pages:
       5: { draw: { text: CHT, value: "sim/cockpit2/engine/indicators/CHT_deg_C[0]", format: "{:.0}" } }
       6: { draw: { text: BATT, value: "sim/cockpit2/electrical/battery_amps[0]", format: "{:.1}" } }
       7: { draw: { text: EGT, value: "sim/cockpit2/engine/indicators/EGT_deg_cel[0]", format: "{:.0}" } }
-      9: { draw: { text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", scale: 0.264172, format: "{:.1}" }, press: { command: laminar/sr22/fuel_sel_left_select } }
-      10: { draw: { text: "FUEL R", value: "sim/cockpit2/fuel/fuel_quantity[1]", scale: 0.264172, format: "{:.1}" }, press: { command: laminar/sr22/fuel_sel_right_select } }
+      8: { draw: { text: "FUEL GAL", scale: 0.3676, format: "{:.1}", max: 46, low: 9,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }
+      9: { draw: { text: "SEL L" }, press: { command: laminar/sr22/fuel_sel_left_select } }
+      10: { draw: { text: "SEL R" }, press: { command: laminar/sr22/fuel_sel_right_select } }
       11: { draw: { text: "ALT1 A", value: "sim/cockpit2/electrical/generator_amps[0]", format: "{:.0}" } }
     leds:
       b5: { color: white }
