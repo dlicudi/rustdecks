@@ -227,6 +227,11 @@ pages:
       2: { draw: { text: COM1, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}" } }
       3: { draw: { text: AUDIO, value: laminar/sr22/annunciators/audio/com1, lit_color: deepskyblue }, press: { command: sim/audio_panel/monitor_audio_com1 } }
       4: { draw: { text: "121.5", accent: red }, press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      # x-copilot push-to-talk (needs the x-copilot plugin): hold to open the
+      # mic, release to send. The lamp lights from the plugin's *_active
+      # dataref, so it shows the mic actually open, not just the touch.
+      5: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      6: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
       7: { draw: { text: MIC1, value: laminar/sr22/annunciators/audio/mic1, lit_color: deepskyblue }, press: { command: sim/audio_panel/transmit_audio_com1 } }
       8: { draw: { text: COM1, accent: yellow } }
       9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
@@ -253,6 +258,9 @@ pages:
       2: { draw: { text: COM2, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}" } }
       3: { draw: { text: AUDIO, value: laminar/sr22/annunciators/audio/com2, lit_color: deepskyblue }, press: { command: sim/audio_panel/monitor_audio_com2 } }
       4: { draw: { text: "121.5", accent: red }, press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      # x-copilot push-to-talk, as on radio_com1.
+      5: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      6: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
       7: { draw: { text: MIC2, value: laminar/sr22/annunciators/audio/mic2, lit_color: deepskyblue }, press: { command: sim/audio_panel/transmit_audio_com2 } }
       8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
       9: { draw: { text: COM2, accent: yellow } }
