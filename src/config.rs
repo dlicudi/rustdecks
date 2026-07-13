@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::render;
+
 /// Top-level profile, one per YAML file.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +69,9 @@ pub struct Key {
     pub draw: Option<Draw>,
     pub press: Option<Action>,
     pub long_press: Option<Action>,
+    /// A command held active for as long as the key is held (begin on touch,
+    /// end on release) — a starter key. Exclusive with press/long_press.
+    pub hold: Option<Action>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -103,14 +108,36 @@ pub struct Draw {
     pub format: Option<String>,
     pub scale: Option<f64>,
     pub offset: Option<f64>,
+    /// Below this value (after scale/offset) the readout shows dashes instead
+    /// of a number, like a glass PFD that stops indicating below a floor —
+    /// e.g. airspeed under 20 kt, which otherwise jitters around zero at rest.
+    pub dash_below: Option<f64>,
     pub text_color: Option<String>,
     pub bg_color: Option<String>,
     /// Annunciator on-color; presence switches the surface to on/off rendering.
     pub lit_color: Option<String>,
     /// Icon glyph name (e.g. `engine`) or hex codepoint; renders as an icon key.
     pub icon: Option<String>,
-    /// Accent bar color painted across the top of the key.
+    /// Accent bar color painted along the bottom edge of the key.
     pub accent: Option<String>,
+    /// Vertical tank bars (one or two); presence switches the key to bar-gauge
+    /// rendering (like the Perspective Fuel Qty box). The shared
+    /// `scale`/`offset`/`format` apply to every bar's value and readout.
+    pub bars: Option<Vec<BarSpec>>,
+    /// Bar full scale (after scale/offset). Required with `bars`.
+    pub max: Option<f64>,
+    /// Below this a bar and its readout turn amber; below half of it, red.
+    pub low: Option<f64>,
+}
+
+/// One tank of a bar-gauge key (`bars`), e.g. fuel L or R.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BarSpec {
+    /// Dataref path for this bar's quantity.
+    pub value: String,
+    /// Single letter shown above the bar (e.g. `L`).
+    pub tag: Option<String>,
 }
 
 /// What an input does. Untagged: the present field selects the variant, so the
@@ -177,11 +204,26 @@ impl Profile {
         for action in default_actions(&self.encoders, &self.leds) {
             self.check_target("<defaults>", action)?;
         }
+        check_visuals("<defaults>", &self.encoders, &self.leds, &BTreeMap::new())?;
 
         for (name, page) in &self.pages {
-            for &idx in page.keys.keys() {
+            for (&idx, key) in &page.keys {
                 if idx > 11 {
                     return Err(format!("page `{name}`: key {idx} out of range (0..=11)"));
+                }
+                // `hold` keeps a command active while the key is held, so it
+                // can't share the key with tap actions and must be a command.
+                if key.hold.is_some() && (key.press.is_some() || key.long_press.is_some()) {
+                    return Err(format!(
+                        "page `{name}`: key {idx}: `hold` cannot be combined with `press`/`long_press`"
+                    ));
+                }
+                if let Some(a) = &key.hold {
+                    if !matches!(a, Action::Command { .. }) {
+                        return Err(format!(
+                            "page `{name}`: key {idx}: `hold` must be a command"
+                        ));
+                    }
                 }
             }
             check_ids(name, "encoder", page.encoders.keys(), 'e', 5)?;
@@ -189,6 +231,7 @@ impl Profile {
             for action in page.actions() {
                 self.check_target(name, action)?;
             }
+            check_visuals(&format!("page `{name}`"), &page.encoders, &page.leds, &page.keys)?;
         }
         Ok(())
     }
@@ -214,6 +257,78 @@ fn default_actions<'a>(
         .flat_map(|e| [e.press.as_ref(), e.turn_cw.as_ref(), e.turn_ccw.as_ref()]);
     let leds = leds.values().map(|l| l.press.as_ref());
     encs.chain(leds).flatten()
+}
+
+/// Validate every color and icon reference in a page's draws (or the profile
+/// defaults) with the renderer's own parsers, so a typo fails `check` instead
+/// of silently degrading at runtime.
+fn check_visuals(
+    ctx: &str,
+    encoders: &BTreeMap<String, Encoder>,
+    leds: &BTreeMap<String, Led>,
+    keys: &BTreeMap<u8, Key>,
+) -> Result<(), String> {
+    for (idx, key) in keys {
+        if let Some(d) = &key.draw {
+            check_draw(&format!("{ctx} key {idx}"), d)?;
+        }
+    }
+    for (id, e) in encoders {
+        if let Some(d) = &e.draw {
+            check_draw(&format!("{ctx} encoder {id}"), d)?;
+        }
+    }
+    for (id, l) in leds {
+        if let Some(c) = &l.color {
+            if render::parse_color(c).is_none() {
+                return Err(format!("{ctx} led {id}: invalid color `{c}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_draw(ctx: &str, d: &Draw) -> Result<(), String> {
+    let colors = [
+        ("text_color", &d.text_color),
+        ("bg_color", &d.bg_color),
+        ("lit_color", &d.lit_color),
+        ("accent", &d.accent),
+    ];
+    for (field, color) in colors {
+        if let Some(c) = color {
+            if render::parse_color(c).is_none() {
+                return Err(format!("{ctx}: invalid {field} `{c}`"));
+            }
+        }
+    }
+    if let Some(icon) = &d.icon {
+        if render::icon_glyph(icon).is_none() {
+            return Err(format!("{ctx}: unknown icon `{icon}`"));
+        }
+    }
+    if let Some(bars) = &d.bars {
+        if !(1..=2).contains(&bars.len()) {
+            return Err(format!("{ctx}: `bars` must have 1 or 2 entries"));
+        }
+        if !d.max.is_some_and(|m| m > 0.0) {
+            return Err(format!("{ctx}: `bars` requires a positive `max`"));
+        }
+        // Fields that would be silently ignored are errors instead.
+        if d.value.is_some() || d.icon.is_some() || d.lit_color.is_some() || d.dash_below.is_some() {
+            return Err(format!(
+                "{ctx}: `bars` cannot be combined with `value`/`icon`/`lit_color`/`dash_below`"
+            ));
+        }
+        for bar in bars {
+            if bar.tag.as_ref().is_some_and(|t| t.chars().count() != 1) {
+                return Err(format!("{ctx}: bar `tag` must be a single character"));
+            }
+        }
+    } else if d.max.is_some() || d.low.is_some() {
+        return Err(format!("{ctx}: `max`/`low` require `bars`"));
+    }
+    Ok(())
 }
 
 /// Validate `eN` / `bN`-style ids against their max index.
@@ -314,6 +429,91 @@ pages:
         let yaml = "home: main\npages:\n  main:\n    encoders:\n      e9: {}\n";
         let err = Profile::parse(yaml).unwrap_err();
         assert!(err.contains("invalid encoder id"), "{err}");
+    }
+
+    #[test]
+    fn rejects_bad_color() {
+        let yaml =
+            "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: x, bg_color: blurple } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("invalid bg_color"), "{err}");
+    }
+
+    #[test]
+    fn parses_bar_gauge_draw() {
+        let yaml = r##"
+home: main
+pages:
+  main:
+    keys:
+      0:
+        draw:
+          text: FUEL
+          max: 46
+          low: 9
+          bars:
+            - { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L }
+            - { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R }
+"##;
+        let p = Profile::parse(yaml).expect("should parse");
+        let draw = p.pages["main"].keys[&0].draw.as_ref().unwrap();
+        assert_eq!(draw.bars.as_ref().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rejects_bars_without_max() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { bars: [ { value: a } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("positive `max`"), "{err}");
+    }
+
+    #[test]
+    fn rejects_too_many_bars() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { max: 1, bars: [ { value: a }, { value: b }, { value: c } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("1 or 2"), "{err}");
+    }
+
+    #[test]
+    fn rejects_bars_combined_with_value() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { value: v, max: 1, bars: [ { value: a } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
+    }
+
+    #[test]
+    fn rejects_multichar_bar_tag() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { max: 1, bars: [ { value: a, tag: LEFT } ] } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("single character"), "{err}");
+    }
+
+    #[test]
+    fn rejects_max_without_bars() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: x, max: 46 } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("require `bars`"), "{err}");
+    }
+
+    #[test]
+    fn rejects_unknown_icon() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { icon: enginee } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("unknown icon"), "{err}");
+    }
+
+    #[test]
+    fn rejects_hold_combined_with_press() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { hold: { command: a }, press: { command: b } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
+    }
+
+    #[test]
+    fn rejects_non_command_hold() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { hold: { page: main } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("must be a command"), "{err}");
     }
 
     #[test]

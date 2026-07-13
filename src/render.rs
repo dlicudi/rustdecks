@@ -22,9 +22,11 @@ const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/FontAwesome6-Solid.otf"
 /// of the value size (like the small unit annotations on real avionics).
 const UNIT_SCALE: f32 = 0.62;
 
-/// Tile frame and accent-bar geometry, shared by every key.
+/// Tile frame and accent-bar geometry, shared by every key. The accent runs
+/// along the bottom edge, which the bezel half-shades at a normal viewing
+/// angle — thick enough that a clear band still peeks out above the shade.
 const FRAME_COLOR: [u8; 3] = [70, 73, 84];
-const ACCENT_H: usize = 5;
+const ACCENT_H: usize = 9;
 /// Corner radius for key tiles (matches the Loupedeck's own rounded look).
 const CORNER_R: f32 = 12.0;
 
@@ -37,7 +39,7 @@ pub struct Style {
     pub bg_color: [u8; 3],
     pub label_size: f32,
     pub value_size: f32,
-    /// Optional accent bar painted across the top of the key.
+    /// Optional accent bar painted along the bottom edge of the key.
     pub accent: Option<[u8; 3]>,
     /// Draw a 1px frame around the tile.
     pub border: bool,
@@ -64,6 +66,26 @@ impl Default for Style {
             pressed: false,
         }
     }
+}
+
+/// EIS band colors for bar gauges: green normal, amber low, red critical,
+/// gray when the sim has no data yet.
+pub const BAND_GREEN: [u8; 3] = [70, 200, 80];
+pub const BAND_AMBER: [u8; 3] = [235, 175, 40];
+pub const BAND_RED: [u8; 3] = [225, 60, 50];
+pub const BAND_GRAY: [u8; 3] = [120, 125, 135];
+
+/// One vertical tank in a `bar_key` gauge.
+#[derive(Debug, Clone)]
+pub struct Bar {
+    /// Small gray letter above the bar (e.g. `L`/`R`).
+    pub tag: Option<char>,
+    /// Fill fraction, 0..=1 (clamped).
+    pub frac: f32,
+    /// Seven-seg readout under the bar.
+    pub text: String,
+    /// Fill and readout color — the caller picks the green/amber/red band.
+    pub color: [u8; 3],
 }
 
 pub struct Renderer {
@@ -122,12 +144,12 @@ impl Renderer {
             }
             return self.finish(c, style);
         }
-        let top = self.accent(&mut c, style);
+        self.accent(&mut c, style);
         if let Some(text) = label {
-            self.line(&mut c, &self.label, text, style.label_size, style.label_color, top + 16);
+            self.line(&mut c, &self.label, text, style.label_size, style.label_color, 18);
         }
         if let Some(text) = value {
-            self.value_line(&mut c, text, style.value_size, style, 58);
+            self.value_line(&mut c, text, style.value_size, style, 63);
         }
         self.finish(c, style)
     }
@@ -137,8 +159,24 @@ impl Renderer {
     /// reads as a gap), and anything that isn't part of the number — units like
     /// `%` or `ft`, literals like `ON` — sets smaller in the label face.
     fn value_line(&self, c: &mut Canvas, text: &str, size: f32, style: &Style, baseline: i32) {
-        let width = |s: f32| -> f32 { text.chars().map(|ch| self.value_advance(ch, s)).sum() };
+        let cx = c.w as f32 / 2.0;
         let avail = c.w as f32 - 12.0;
+        self.value_line_at(c, text, size, style, baseline, cx, avail);
+    }
+
+    /// `value_line` centered on `cx` instead of the tile: bar-gauge readouts
+    /// sit under their own bar, not the tile's midline.
+    fn value_line_at(
+        &self,
+        c: &mut Canvas,
+        text: &str,
+        size: f32,
+        style: &Style,
+        baseline: i32,
+        cx: f32,
+        avail: f32,
+    ) {
+        let width = |s: f32| -> f32 { text.chars().map(|ch| self.value_advance(ch, s)).sum() };
         let mut size = size;
         let w = width(size);
         if w > avail && w > 0.0 {
@@ -153,7 +191,7 @@ impl Renderer {
                 glyph(c, &self.value, ch, size, at + 1.0, baseline, color);
             }
         };
-        let mut pen = ((c.w as f32 - width(size)) / 2.0).max(0.0);
+        let mut pen = (cx - width(size) / 2.0).max(0.0);
         for ch in text.chars() {
             let adv = self.value_advance(ch, size);
             if ch.is_ascii_digit() {
@@ -195,7 +233,7 @@ impl Renderer {
         let icon_baseline = if label.is_some() { 50 } else { 58 };
         self.line(&mut c, &self.icons, &glyph.to_string(), 46.0, [216, 222, 230], icon_baseline);
         if let Some(text) = label {
-            self.line(&mut c, &self.label, text, 13.0, style.label_color, 82);
+            self.line(&mut c, &self.label, text, 13.0, style.label_color, 78);
         }
         self.finish(c, style)
     }
@@ -216,14 +254,60 @@ impl Renderer {
         self.finish(c, style)
     }
 
-    /// Paint the optional accent bar; return the y where content should start.
-    fn accent(&self, c: &mut Canvas, style: &Style) -> i32 {
-        match style.accent {
-            Some(rgb) => {
-                c.fill_rect(0, 0, c.w, ACCENT_H, rgb);
-                ACCENT_H as i32 + 4
+    /// Render a 90x90 bar-gauge key: one or two vertical tanks with a small
+    /// tag letter above each and a seven-seg readout beneath — the Perspective
+    /// Fuel Qty / TKS boxes shrunk to a tile. The caller picks each fill color
+    /// (the green/amber/red band), and the readout renders in the same color
+    /// so the EIS color language carries through.
+    pub fn bar_key(&self, label: Option<&str>, bars: &[Bar], style: &Style) -> Vec<u8> {
+        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
+        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
+        self.accent(&mut c, style);
+        // Tag row tucks under the label; without a label the bars grow taller.
+        let (tag_base, y0) = if let Some(text) = label {
+            self.line(&mut c, &self.label, text, 12.0, style.label_color, 14);
+            (29, 33usize)
+        } else {
+            (16, 20usize)
+        };
+        // Content stops well short of the tile bottom: the device bezel
+        // shades the screen's bottom edge at a normal viewing angle.
+        let y1 = 62usize;
+        const BW: usize = 16;
+        for (i, bar) in bars.iter().enumerate() {
+            let cx = match bars.len() {
+                1 => 45.0f32,
+                _ => 27.0 + 36.0 * i as f32,
+            };
+            if let Some(tag) = bar.tag {
+                self.line_at(&mut c, &self.label, &tag.to_string(), 11.0, [130, 135, 145], tag_base, cx);
             }
-            None => 0,
+            // Track: a lighter outline pill with a darker well inset 1px.
+            let (x0, x1) = (cx as usize - BW / 2, cx as usize + BW / 2);
+            c.pill(x0, y0, x1, y1, 3.0, mix(style.bg_color, [255, 255, 255], 0.18), 0.0);
+            c.pill(x0 + 1, y0 + 1, x1 - 1, y1 - 1, 2.5, mix(style.bg_color, [255, 255, 255], 0.04), 0.0);
+            let frac = bar.frac.clamp(0.0, 1.0);
+            let h = (frac * (y1 - y0 - 2) as f32).round() as usize;
+            if h > 0 {
+                c.pill(x0 + 1, y1 - 1 - h, x1 - 1, y1 - 1, 2.0, bar.color, 0.0);
+            }
+            // Quarter ticks over track and fill alike, like the box's scale.
+            for q in [0.25f32, 0.5, 0.75] {
+                let y = y1 - 1 - (q * (y1 - y0 - 2) as f32) as usize;
+                c.fill_rect(x0 + 3, y, x1 - 3, y + 1, mix(style.bg_color, [255, 255, 255], 0.30));
+            }
+            let readout = Style { value_color: bar.color, ..*style };
+            self.value_line_at(&mut c, &bar.text, 15.0, &readout, 79, cx, 40.0);
+        }
+        self.finish(c, style)
+    }
+
+    /// Paint the optional accent bar along the bottom edge — the bezel shades
+    /// that zone at a normal viewing angle, so it costs no content space and
+    /// still reads as a color cue.
+    fn accent(&self, c: &mut Canvas, style: &Style) {
+        if let Some(rgb) = style.accent {
+            c.fill_rect(0, c.h - ACCENT_H, c.w, c.h, rgb);
         }
     }
 
@@ -250,8 +334,8 @@ impl Renderer {
         for (i, cell) in cells.iter().enumerate() {
             let Some((label, value)) = cell else { continue };
             let base = (i * cell_h) as i32;
-            self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 30);
-            self.value_line(&mut c, value, STRIP_VALUE, style, base + 58);
+            self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 34);
+            self.value_line(&mut c, value, STRIP_VALUE, style, base + 63);
         }
         for i in 1..3 {
             c.fill_rect(6, i * cell_h, SIDE_W as usize - 6, i * cell_h + 1, [52, 54, 62]);
@@ -264,13 +348,19 @@ impl Renderer {
     /// shrinking the size if the text would otherwise overflow the tile width.
     /// The margin keeps shrunk text clear of the border and rounded corners.
     fn line(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32) {
+        let cx = c.w as f32 / 2.0;
+        self.line_at(c, font, text, size, color, baseline, cx);
+    }
+
+    /// `line` centered on `cx` instead of the tile.
+    fn line_at(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32, cx: f32) {
         let size = fit(font, text, size, c.w as f32 - 12.0);
         let glyphs: Vec<_> = text
             .chars()
             .map(|ch| (ch, font.metrics(ch, size)))
             .collect();
         let total: f32 = glyphs.iter().map(|(_, m)| m.advance_width).sum();
-        let mut pen = ((c.w as f32 - total) / 2.0).max(0.0);
+        let mut pen = (cx - total / 2.0).max(0.0);
         for (ch, m) in glyphs {
             let (metrics, bitmap) = font.rasterize(ch, size);
             let gx = (pen + metrics.xmin as f32).round() as i32;
@@ -409,10 +499,15 @@ impl Canvas {
     }
 
     /// Pack to RGB565 little-endian (RRRRR GGGGGG BBBBB), 2 bytes per pixel.
+    /// Ordered 4x4 Bayer dither: the gentle tile gradients span only a few
+    /// 5/6-bit levels, so plain truncation shows as wide horizontal bands.
     fn to_rgb565_le(&self) -> Vec<u8> {
+        const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
         let mut out = Vec::with_capacity(self.px.len() * 2);
-        for &[r, g, b] in &self.px {
-            let v = ((r as u16 & 0xF8) << 8) | ((g as u16 & 0xFC) << 3) | (b as u16 >> 3);
+        for (i, &[r, g, b]) in self.px.iter().enumerate() {
+            let t = BAYER[(i / self.w) & 3][(i % self.w) & 3] as u16;
+            let d = |v: u8, step: u16| (v as u16 + t * step / 16).min(255);
+            let v = ((d(r, 8) & 0xF8) << 8) | ((d(g, 4) & 0xFC) << 3) | (d(b, 8) >> 3);
             out.push(v as u8);
             out.push((v >> 8) as u8);
         }
@@ -533,6 +628,17 @@ mod tests {
     fn key_buffer_has_correct_size() {
         let r = Renderer::new().unwrap();
         let buf = r.key(Some("GEN"), Some("123"), &Style::default());
+        assert_eq!(buf.len(), 90 * 90 * 2);
+    }
+
+    #[test]
+    fn bar_key_has_correct_size() {
+        let r = Renderer::new().unwrap();
+        let bars = [
+            Bar { tag: Some('L'), frac: 0.5, text: "24.1".into(), color: BAND_GREEN },
+            Bar { tag: Some('R'), frac: 1.2, text: "55".into(), color: BAND_RED }, // frac clamps
+        ];
+        let buf = r.bar_key(Some("FUEL GAL"), &bars, &Style::default());
         assert_eq!(buf.len(), 90 * 90 * 2);
     }
 
