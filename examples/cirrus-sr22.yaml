@@ -68,7 +68,7 @@ leds:
   b1: { color: green, press: { page: pfi } }
   b2: { color: blue, press: { page: switches_master } }
   b3: { color: red, press: { page: ap } }
-  b4: { color: yellow, press: { page: radio_com1 } }
+  b4: { color: yellow, press: { page: radios } }
   b5: { color: green, press: { page: engine } }
   b6: { color: red, press: { page: fms } }
   b7: { color: orange, press: { page: transponder } }
@@ -85,7 +85,7 @@ pages:
       3:  { draw: { icon: weather, text: WX, accent: blue },         press: { page: weather } }
       4:  { draw: { icon: autopilot, text: AP, accent: red },        press: { page: ap } }
       5:  { draw: { icon: gcu, text: GCU, accent: gray },            press: { page: gcu479 } }
-      6:  { draw: { icon: radio, text: COM, accent: yellow },        press: { page: radio_com1 } }
+      6:  { draw: { icon: radio, text: COM, accent: yellow },        press: { page: radios } }
       7:  { draw: { icon: engine, text: ENG, accent: green },        press: { page: engine } }
       8:  { draw: { icon: views, text: VIEW, accent: gray },         press: { page: views } }
       9:  { draw: { icon: transponder, text: XPDR, accent: orange }, press: { page: transponder } }
@@ -212,6 +212,65 @@ pages:
       11: { draw: { text: GROUND, accent: orange } }
     leds:
       b2: { color: white, press: { page: switches_master } }
+
+  # Radios — deck-native: one tile per radio, sitting directly beside its
+  # own knob (COM1/COM2 by the left knobs, NAV1/NAV2 by the right). Each tile
+  # is standby over active (white / green, no label — the side cell names the
+  # radio) and the digit group the knob drives is always highlighted amber:
+  # kHz when fine, MHz when coarse. TAPPING THE TILE SWAPS; the knob push or
+  # a touch on its side cell toggles fine/coarse — the cell shows a dim dot
+  # (fine) or a big amber circle (coarse), and idle coarse falls back to
+  # fine after 10s. Long-press on a COM tile loads 121.5 guard into
+  # standby. SQUAWK jumps to the transponder page; e2/e5 turn the squawk
+  # digit pairs (push = IDENT). The middle cells stay deliberately empty.
+  # The per-radio pages below remain until this layout proves itself.
+  radios:
+    keys:
+      0: { draw: { standby: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e0, press: { command: sim/radios/com1_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      3: { draw: { standby: sim/cockpit/radios/nav1_stdby_freq_hz, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e3, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { standby: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e1, press: { command: sim/radios/com2_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      7: { draw: { standby: sim/cockpit/radios/nav2_stdby_freq_hz, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e4, press: { command: sim/radios/nav2_standy_flip } }
+      8: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      9: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      10: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}", accent: orange }, press: { page: transponder } }
+      11: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+    leds:
+      b4: { color: white }
+    encoders:
+      e0:
+        draw: { text: COM1 }
+        turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com1_coarse_down_833 }
+      e1:
+        draw: { text: COM2 }
+        turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com2_coarse_down_833 }
+      e2:
+        draw: { text: "SQK 12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+        press: { command: sim/transponder/transponder_ident }
+      e3:
+        draw: { text: NAV1 }
+        turn_cw: { command: sim/radios/stby_nav1_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav1_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav1_coarse_down }
+      e4:
+        draw: { text: NAV2 }
+        turn_cw: { command: sim/radios/stby_nav2_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav2_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav2_coarse_down }
+      e5:
+        draw: { text: "SQK 34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+        press: { command: sim/transponder/transponder_ident }
 
   # COM1. STBY/ACTIVE frequencies are kHz -> MHz (scale 0.001). Tuning uses the
   # 8.33 kHz-spacing commands (European channels; the plain 25 kHz commands

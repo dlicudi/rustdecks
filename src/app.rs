@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::config::{Action, Device, Draw, Encoder, Led, Profile};
-use crate::device::{Event, LoupedeckLive, Reader};
+use crate::device::{Event, Haptic, LoupedeckLive, Reader};
 use crate::mirror::{Cell, DeckState, KeyKind, KeyView, LedView, SharedDeck};
 use crate::render::{self, Renderer, Style};
 use crate::sim::{self, DataValue, Sim, Update};
@@ -26,6 +26,11 @@ const EVENT_LOG: usize = 12;
 
 /// A key held at least this long fires its `long_press` action on release.
 const LONG_PRESS: Duration = Duration::from_millis(500);
+/// Marker appended to an encoder's side-cell label while it's in coarse mode.
+const COARSE_MARK: &str = " \u{bb}";
+/// A tuning-field selection clears after this much inactivity, so a field
+/// highlighted and forgotten doesn't surprise the next knob turn.
+const SELECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 enum AppEvent {
     Input(Event),
@@ -128,9 +133,19 @@ fn run_inner(
     app.publish();
     if verbose { println!("running page `{home}`; Ctrl-C to exit"); }
 
-    // --- Main loop: block, drain the burst, then redraw what changed ---
-    while let Ok(ev) = rx.recv() {
-        app.apply(ev);
+    // --- Main loop: block (with an idle tick for selection timeouts), drain
+    // the burst, then redraw what changed ---
+    loop {
+        match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(ev) => app.apply(ev),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                app.clear_stale_selection();
+                app.redraw_changed();
+                app.publish();
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
         while let Ok(ev) = rx.try_recv() {
             app.apply(ev);
         }
@@ -251,6 +266,14 @@ struct App {
     /// name so the release finds it even if the page changed mid-hold.
     key_hold: [Option<String>; 12],
     enc_pressed: [bool; 6],
+    /// Per-encoder tuning-field selection: `Some((coarse, when))` — coarse
+    /// turns fire `turn_*_coarse`, fine turns the plain actions (as does no
+    /// selection). Set by tapping a `tune` key's tile half or the side cell;
+    /// stamped for the inactivity timeout; reset on every page load.
+    enc_sel: [Option<(bool, Instant)>; 6],
+    /// Side-cell touch state, for rising-edge detection (like `enc_pressed`).
+    side_touched: [bool; 6],
+
     btn_pressed: [bool; 8],
     /// Last rendered text content per surface, to suppress redundant redraws.
     last: HashMap<Surface, String>,
@@ -303,6 +326,8 @@ impl App {
             key_down: [None; 12],
             key_hold: std::array::from_fn(|_| None),
             enc_pressed: [false; 6],
+            enc_sel: [None; 6],
+            side_touched: [false; 6],
             btn_pressed: [false; 8],
             last: HashMap::new(),
             mirror,
@@ -419,15 +444,39 @@ impl App {
         match e {
             Event::Key { index, pressed } => self.handle_key(index, pressed),
             Event::EncoderTurn { index, clockwise } => {
+                // Turning is activity: keep the field selection alive.
+                if let Some((_, at)) = &mut self.enc_sel[index as usize] {
+                    *at = Instant::now();
+                }
                 if let Some(a) = self.encoder_turn_action(index, clockwise) {
                     self.execute(a);
                 }
             }
+            // Knob push: on a stepped encoder it toggles fine/coarse (the
+            // swap lives on the radio tile); otherwise it's the press action.
             Event::EncoderPress { index, pressed } => {
                 if self.edge(index as usize, pressed, Input::Enc) {
-                    if let Some(a) = self.encoder_press_action(index) {
+                    if self.encoder_is_stepped(index) {
+                        self.toggle_step(index);
+                    } else if let Some(a) = self.encoder_press_action(index) {
                         self.execute(a);
                     }
+                }
+            }
+            // A touch on the side cell: for a stepped encoder (coarse
+            // bindings present) it toggles fine/coarse — the cell shows `»`
+            // while coarse; otherwise it's just a bigger press target.
+            Event::SideTouch { index, pressed } => {
+                let i = index as usize;
+                let rising = pressed && !self.side_touched[i];
+                self.side_touched[i] = pressed;
+                if !rising {
+                    return;
+                }
+                if self.encoder_is_stepped(index) {
+                    self.toggle_step(index);
+                } else if let Some(a) = self.encoder_press_action(index) {
+                    self.execute(a);
                 }
             }
             Event::Button { index, pressed } => {
@@ -470,6 +519,9 @@ impl App {
             } else if self.long_press_action(index).is_some() {
                 self.key_down[i] = Some(Instant::now());
             } else if let Some(a) = self.key_action(index) {
+                if self.key_tune(index).is_some() {
+                    self.haptic(Haptic::Medium); // swap landed
+                }
                 self.execute(a);
             }
         } else if !pressed && was {
@@ -480,14 +532,53 @@ impl App {
                     }
                 }
             } else if let Some(at) = self.key_down[i].take() {
-                let action = if at.elapsed() >= LONG_PRESS {
+                let long = at.elapsed() >= LONG_PRESS;
+                let action = if long {
                     self.long_press_action(index)
                 } else {
                     self.key_action(index)
                 };
                 if let Some(a) = action {
+                    if self.key_tune(index).is_some() {
+                        // Felt feedback on the radio tile: a tick for the
+                        // swap, a firmer confirm for the long-press (guard).
+                        self.haptic(if long { Haptic::Buzz } else { Haptic::Medium });
+                    }
                     self.execute(a);
                 }
+            }
+        }
+    }
+
+    /// Toggle an encoder between fine and coarse and stamp the change for
+    /// the inactivity timeout (idle coarse falls back to fine). The haptic
+    /// sweep tells your fingers which way the step went: rising = coarse,
+    /// falling = fine.
+    fn toggle_step(&mut self, enc: u8) {
+        let coarse = matches!(self.enc_sel[enc as usize], Some((true, _)));
+        self.enc_sel[enc as usize] = Some((!coarse, Instant::now()));
+        self.haptic(if coarse { Haptic::DescendFast } else { Haptic::AscendFast });
+    }
+
+    /// Fire a haptic pattern on the deck, if one is attached.
+    fn haptic(&mut self, pattern: Haptic) {
+        if let Some(d) = self.device.as_mut() {
+            let _ = d.vibrate(pattern);
+        }
+    }
+
+    /// The encoder this key is a tuning face for, if it has a `tune` binding.
+    fn key_tune(&self, index: u8) -> Option<u8> {
+        let t = self.page().keys.get(&index)?.tune.as_ref()?;
+        t.strip_prefix('e')?.parse().ok()
+    }
+
+    /// Clear tuning-field selections older than `SELECT_TIMEOUT` (called on
+    /// the main loop's idle tick); the highlight fades back to none.
+    fn clear_stale_selection(&mut self) {
+        for slot in &mut self.enc_sel {
+            if matches!(*slot, Some((_, at)) if at.elapsed() >= SELECT_TIMEOUT) {
+                *slot = None;
             }
         }
     }
@@ -503,9 +594,25 @@ impl App {
     fn hold_action(&self, index: u8) -> Option<Action> {
         self.page().keys.get(&index)?.hold.clone()
     }
+    /// Whether this encoder has coarse turn bindings (a fine/coarse toggle).
+    fn encoder_is_stepped(&self, index: u8) -> bool {
+        self.eff_encoders
+            .get(&format!("e{index}"))
+            .is_some_and(|e| e.turn_cw_coarse.is_some() || e.turn_ccw_coarse.is_some())
+    }
+
     fn encoder_turn_action(&self, index: u8, cw: bool) -> Option<Action> {
         let e = self.eff_encoders.get(&format!("e{index}"))?;
-        if cw { e.turn_cw.clone() } else { e.turn_ccw.clone() }
+        let (fine, coarse) = if cw {
+            (&e.turn_cw, &e.turn_cw_coarse)
+        } else {
+            (&e.turn_ccw, &e.turn_ccw_coarse)
+        };
+        if matches!(self.enc_sel[index as usize], Some((true, _))) {
+            coarse.clone().or_else(|| fine.clone())
+        } else {
+            fine.clone()
+        }
     }
     fn encoder_press_action(&self, index: u8) -> Option<Action> {
         self.eff_encoders.get(&format!("e{index}"))?.press.clone()
@@ -543,6 +650,8 @@ impl App {
             return;
         }
         self.current_page = name.to_string();
+        // Fresh page, fresh fields: never inherit a stale selection.
+        self.enc_sel = [None; 6];
         self.last.clear();
 
         // Merge inherited defaults with this page's encoders/leds (page wins per id).
@@ -684,6 +793,35 @@ impl App {
             return;
         }
 
+        // Radio tile: standby (white, top) over active (green, bottom); the
+        // tuning-field highlight rides the standby line.
+        if let Some(stby_ref) = &draw.standby {
+            let fmt = draw.format.as_deref().unwrap_or("{}");
+            let stby = self.ref_number(stby_ref, draw).map(|v| format_value(fmt, v));
+            let act = self.value_text(draw);
+            let mut style = style_for(draw);
+            if let Some(enc) = self.key_tune(index) {
+                style.hl = match self.enc_sel[enc as usize] {
+                    Some((true, _)) => Some(render::HlField::Int),
+                    _ => Some(render::HlField::Frac),
+                };
+            }
+            let content = format!(
+                "R\u{0}{}\u{0}{}\u{0}{:?}",
+                stby.as_deref().unwrap_or(""),
+                act.as_deref().unwrap_or(""),
+                style.hl
+            );
+            if self.last.get(&Surface::Key(index)) == Some(&content) {
+                return;
+            }
+            let buf = self.renderer.radio_key(stby.as_deref(), act.as_deref(), &style);
+            if self.dev_draw_key(index, &buf) {
+                self.last.insert(Surface::Key(index), content);
+            }
+            return;
+        }
+
         let label = draw.text.clone();
         // A value-bound key with no data yet shows dashes on the segment face;
         // only keys with no binding at all render as label buttons.
@@ -700,11 +838,21 @@ impl App {
             .is_some_and(|k| k.press.is_some() || k.long_press.is_some() || k.hold.is_some());
         // Only buttons render press state, so value tiles don't redraw on taps.
         style.pressed = value.is_none() && self.key_pressed[index as usize];
+        // A tuning face always highlights the digit group its encoder is
+        // driving: the fraction (fine) by default, the integer group while
+        // coarse is selected — the knob's target is never a mystery.
+        if let Some(enc) = self.key_tune(index) {
+            style.hl = match self.enc_sel[enc as usize] {
+                Some((true, _)) => Some(render::HlField::Int),
+                _ => Some(render::HlField::Frac),
+            };
+        }
         let content = format!(
-            "{}\u{0}{}\u{0}{}",
+            "{}\u{0}{}\u{0}{}\u{0}{:?}",
             label.as_deref().unwrap_or(""),
             value.as_deref().unwrap_or(""),
-            style.pressed
+            style.pressed,
+            style.hl
         );
         if self.last.get(&Surface::Key(index)) == Some(&content) {
             return;
@@ -752,12 +900,21 @@ impl App {
 
     fn enc_cell(&self, index: u8) -> Option<(String, String)> {
         let draw = self.eff_encoders.get(&format!("e{index}"))?.draw.as_ref()?;
-        let label = draw.text.clone().unwrap_or_default();
+        let mut label = draw.text.clone().unwrap_or_default();
         // Same rule as keys: bound but no data yet -> dashes, unbound -> blank.
-        let value = self
+        let mut value = self
             .value_text(draw)
             .or_else(|| draw.value.as_ref().map(|_| "---".to_string()))
             .unwrap_or_default();
+        // A stepped encoder shows its tuning step where the knob lives: a dim
+        // dot for fine, a bigger amber circle for coarse. When a value is
+        // bound there's no room, so the label carries the » mark instead.
+        let coarse = matches!(self.enc_sel[index as usize], Some((true, _)));
+        if self.encoder_is_stepped(index) && value.is_empty() {
+            value = if coarse { render::STEP_COARSE } else { render::STEP_FINE }.to_string();
+        } else if coarse {
+            label.push_str(COARSE_MARK);
+        }
         Some((label, value))
     }
 
@@ -798,7 +955,11 @@ impl App {
         keys.chain(encs)
             .flat_map(|d| {
                 let bars = d.bars.iter().flatten().map(|b| b.value.clone());
-                d.value.clone().into_iter().chain(bars)
+                d.value
+                    .clone()
+                    .into_iter()
+                    .chain(d.standby.clone())
+                    .chain(bars)
             })
             .collect()
     }
@@ -829,11 +990,12 @@ impl App {
 
     fn log_event(&mut self, e: Event) {
         let line = match e {
-            Event::Key { index, pressed } => format!("key {index} {}", down(pressed)),
+            Event::Key { index, pressed, .. } => format!("key {index} {}", down(pressed)),
             Event::EncoderTurn { index, clockwise } => {
                 format!("e{index} turn {}", if clockwise { "cw" } else { "ccw" })
             }
             Event::EncoderPress { index, pressed } => format!("e{index} push {}", down(pressed)),
+            Event::SideTouch { index, pressed } => format!("e{index} cell {}", down(pressed)),
             Event::Button { index, pressed } => format!("b{index} {}", down(pressed)),
         };
         self.log_line(line);
@@ -910,6 +1072,22 @@ impl App {
                 kind: KeyKind::Annunciator { lit },
                 label,
                 lit_rgb: rgb,
+                accent,
+                ..Default::default()
+            };
+        }
+        // Radio tile in the terminal mirror: standby rides the label slot
+        // (top line), active the value slot — same stacking as the device.
+        if let Some(stby_ref) = &draw.standby {
+            let fmt = draw.format.as_deref().unwrap_or("{}");
+            let stby = self
+                .ref_number(stby_ref, draw)
+                .map(|v| format_value(fmt, v))
+                .unwrap_or_else(|| "---".to_string());
+            return KeyView {
+                kind: KeyKind::Text,
+                label: stby,
+                value: self.value_text(draw).unwrap_or_else(|| "---".to_string()),
                 accent,
                 ..Default::default()
             };
@@ -1072,6 +1250,161 @@ mod tests {
         // A fresh connector (what sim_down spawns) finds the sim again.
         spawn_sim_connector("127.0.0.1".to_string(), port, tx);
         let AppEvent::SimUp(..) = recv(&rx) else { panic!("expected second SimUp") };
+    }
+
+    /// The side-cell touch toggles a stepped encoder between fine and coarse
+    /// (marked on its cell); on an unstepped encoder it acts as the press.
+    /// Page loads reset every encoder to fine.
+    #[test]
+    fn coarse_fine_toggle() {
+        let yaml = r#"
+home: main
+pages:
+  main:
+    encoders:
+      e0:
+        draw: { text: "C1" }
+        turn_cw: { page: fine }
+        turn_cw_coarse: { page: coarse }
+        turn_ccw: { page: fine }
+        press: { page: swapped }
+      e1:
+        turn_cw: { page: fine }
+        press: { page: swapped }
+  fine: {}
+  coarse: {}
+  swapped: {}
+"#;
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+
+        let cw = Event::EncoderTurn { index: 0, clockwise: true };
+        let touch = Event::SideTouch { index: 0, pressed: true };
+        let release = Event::SideTouch { index: 0, pressed: false };
+
+        // Fine by default: the cell shows the small fine dot.
+        app.handle_input(cw);
+        assert_eq!(app.pending_page.as_deref(), Some("fine"));
+        assert_eq!(app.enc_cell(0).unwrap().1, render::STEP_FINE);
+
+        // Touch the cell: coarse mode, the cell shows the big coarse circle;
+        // turns go coarse. The knob push is still the press action.
+        app.handle_input(touch);
+        app.handle_input(release);
+        assert_eq!(app.enc_cell(0).unwrap().1, render::STEP_COARSE);
+        app.handle_input(cw);
+        assert_eq!(app.pending_page.as_deref(), Some("coarse"));
+        // CCW has no coarse binding -> falls back to fine's action.
+        app.handle_input(Event::EncoderTurn { index: 0, clockwise: false });
+        assert_eq!(app.pending_page.as_deref(), Some("fine"));
+        app.handle_input(Event::EncoderPress { index: 1, pressed: true });
+        assert_eq!(app.pending_page.as_deref(), Some("swapped"));
+
+        // Touch again: back to fine, back to the dot.
+        app.handle_input(touch);
+        app.handle_input(release);
+        assert_eq!(app.enc_cell(0).unwrap().1, render::STEP_FINE);
+
+        // An unstepped encoder's cell touch is just a bigger press target.
+        app.pending_page = None;
+        app.handle_input(Event::SideTouch { index: 1, pressed: true });
+        assert_eq!(app.pending_page.as_deref(), Some("swapped"));
+
+        // A page load resets any lingering selection.
+        app.handle_input(touch);
+        app.handle_input(release);
+        assert!(app.enc_sel[0].is_some());
+        app.load_page("main");
+        assert!(app.enc_sel[0].is_none());
+    }
+
+    /// Every displayed dataref must reach the subscription list — a radio
+    /// tile's `standby` included (missing it renders permanent dashes).
+    #[test]
+    fn standby_ref_is_subscribed() {
+        let yaml = r#"
+home: main
+pages:
+  main:
+    keys:
+      0: { draw: { standby: sim/r/stby, value: sim/r/act, format: "{:.3}" } }
+"#;
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+        let refs = app.page_value_refs();
+        assert!(refs.contains(&"sim/r/stby".to_string()));
+        assert!(refs.contains(&"sim/r/act".to_string()));
+    }
+
+    /// The simplified radio gestures: a tap anywhere on the tile fires
+    /// `press` (the swap); the knob push and the side cell both toggle the
+    /// encoder between fine and coarse; long-press still fires `long_press`;
+    /// idle coarse falls back to fine.
+    #[test]
+    fn radio_tile_gestures() {
+        let yaml = r#"
+home: main
+pages:
+  main:
+    keys:
+      0: { draw: { text: STBY }, tune: e0, press: { page: swapped }, long_press: { page: guard } }
+    encoders:
+      e0:
+        turn_cw: { page: fine }
+        turn_cw_coarse: { page: coarse }
+  fine: {}
+  coarse: {}
+  guard: {}
+  swapped: {}
+"#;
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+        let cw = Event::EncoderTurn { index: 0, clockwise: true };
+        let tap = |app: &mut App| {
+            app.handle_input(Event::Key { index: 0, pressed: true });
+            app.handle_input(Event::Key { index: 0, pressed: false });
+        };
+
+        // Untouched: fine turns; a tile tap is the swap.
+        app.handle_input(cw);
+        assert_eq!(app.pending_page.as_deref(), Some("fine"));
+        tap(&mut app);
+        assert_eq!(app.pending_page.as_deref(), Some("swapped"));
+
+        // Knob push toggles to coarse; a second push back to fine.
+        app.handle_input(Event::EncoderPress { index: 0, pressed: true });
+        app.handle_input(Event::EncoderPress { index: 0, pressed: false });
+        app.handle_input(cw);
+        assert_eq!(app.pending_page.as_deref(), Some("coarse"));
+        app.handle_input(Event::EncoderPress { index: 0, pressed: true });
+        app.handle_input(Event::EncoderPress { index: 0, pressed: false });
+        app.handle_input(cw);
+        assert_eq!(app.pending_page.as_deref(), Some("fine"));
+
+        // A held tap past the threshold fires long_press, not the swap.
+        app.handle_input(Event::Key { index: 0, pressed: true });
+        thread::sleep(LONG_PRESS + Duration::from_millis(20));
+        app.handle_input(Event::Key { index: 0, pressed: false });
+        assert_eq!(app.pending_page.as_deref(), Some("guard"));
+
+        // Stale coarse falls back to fine on the idle tick.
+        app.enc_sel[0] = Some((true, Instant::now() - SELECT_TIMEOUT));
+        app.clear_stale_selection();
+        assert!(app.enc_sel[0].is_none());
+        app.handle_input(cw);
+        assert_eq!(app.pending_page.as_deref(), Some("fine"));
     }
 
     /// Long-press dispatch: a key with a `long_press` arms on touch, then

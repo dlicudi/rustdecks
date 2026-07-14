@@ -38,8 +38,24 @@ fn main() {
         Some(("QNH".to_string(), "29.92".to_string())),
     ];
     save(&format!("{dir}/strip.png"), 60, 270, &r.side_strip(&strip, &s));
+    // Radio-page strip: step markers — dim dot = fine, amber circle = coarse.
+    use rustdecks::render::{STEP_COARSE, STEP_FINE};
+    let radio_strip = [
+        Some(("COM1".to_string(), STEP_COARSE.to_string())),
+        Some(("COM2".to_string(), STEP_FINE.to_string())),
+        Some(("SQK 12".to_string(), String::new())),
+    ];
+    save(&format!("{dir}/strip_steps.png"), 60, 270, &r.side_strip(&radio_strip, &s));
     save(&format!("{dir}/key_alt.png"), 90, 90, &r.key(Some("ALT"), Some("5500"), &s));
     save(&format!("{dir}/key_com.png"), 90, 90, &r.key(Some("ACTIVE"), Some("121.300"), &s));
+    // Tuning-face highlight: selected digit group amber with an underline.
+    use rustdecks::render::HlField;
+    save(&format!("{dir}/tune_mhz.png"), 90, 90, &r.key(Some("C1 STBY"), Some("121.900"), &Style { hl: Some(HlField::Int), ..s }));
+    save(&format!("{dir}/tune_khz.png"), 90, 90, &r.key(Some("C1 STBY"), Some("121.900"), &Style { hl: Some(HlField::Frac), ..s }));
+    // Radio tile: standby (white, highlighted field) over active (green).
+    save(&format!("{dir}/radio_khz.png"), 90, 90, &r.radio_key(Some("121.905"), Some("118.300"), &Style { hl: Some(HlField::Frac), accent: Some([230, 210, 40]), ..s }));
+    save(&format!("{dir}/radio_mhz.png"), 90, 90, &r.radio_key(Some("121.905"), Some("118.300"), &Style { hl: Some(HlField::Int), accent: Some([230, 210, 40]), ..s }));
+    save(&format!("{dir}/radio_nodata.png"), 90, 90, &r.radio_key(None, None, &Style { hl: Some(HlField::Frac), ..s }));
     save(&format!("{dir}/ann_on.png"), 90, 90, &r.annunciator("BAT 1", true, [40, 200, 60], &s));
     save(&format!("{dir}/ann_off.png"), 90, 90, &r.annunciator("BAT 1", false, [40, 200, 60], &s));
     // Long label: must shrink to fit inside the rounded tile.

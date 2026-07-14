@@ -50,6 +50,17 @@ pub struct Style {
     /// Finger currently on the key: a pressable button renders latched while
     /// held, so it visibly sinks and pops back up on release.
     pub pressed: bool,
+    /// Tuning-field highlight on the value: the selected digit group (integer
+    /// or fraction part around the decimal point) gets an amber underline
+    /// bar, PFD-style — the digits themselves keep their normal color.
+    pub hl: Option<HlField>,
+}
+
+/// Which digit group of a value is the selected tuning field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HlField {
+    Int,
+    Frac,
 }
 
 impl Default for Style {
@@ -64,9 +75,15 @@ impl Default for Style {
             border: true,
             pressable: true,
             pressed: false,
+            hl: None,
         }
     }
 }
+
+/// Side-cell tuning-step markers: a small dot for fine, a bigger filled
+/// circle for coarse. The strip renderer gives them their own size and color.
+pub const STEP_FINE: &str = "\u{b7}";
+pub const STEP_COARSE: &str = "\u{25cf}";
 
 /// EIS band colors for bar gauges: green normal, amber low, red critical,
 /// gray when the sim has no data yet.
@@ -191,9 +208,27 @@ impl Renderer {
                 glyph(c, &self.value, ch, size, at + 1.0, baseline, color);
             }
         };
+        // Selected tuning field: digits before the '.' (Int) or after (Frac)
+        // get an amber underline bar, so the field the encoder is driving is
+        // clear without shouting over the readout itself.
+        let mut past_dot = false;
+        let mut hl_span: Option<(f32, f32)> = None;
         let mut pen = (cx - width(size) / 2.0).max(0.0);
         for ch in text.chars() {
             let adv = self.value_advance(ch, size);
+            let in_hl = match style.hl {
+                Some(HlField::Int) => !past_dot && ch != '.',
+                Some(HlField::Frac) => past_dot,
+                None => false,
+            } && ch.is_ascii_digit();
+            if in_hl {
+                let (s, e) = hl_span.get_or_insert((pen, pen));
+                *s = s.min(pen);
+                *e = e.max(pen + adv);
+            }
+            if ch == '.' {
+                past_dot = true;
+            }
             if ch.is_ascii_digit() {
                 seg(c, '8', pen, faint);
                 seg(c, ch, pen, style.value_color);
@@ -206,6 +241,13 @@ impl Renderer {
                 glyph(c, &self.label, ch, UNIT_SCALE * size, pen, baseline, style.value_color);
             }
             pen += adv;
+        }
+        if let Some((s, e)) = hl_span {
+            let y = (baseline + 5).max(0) as usize;
+            let (x0, x1) = (s.max(0.0) as usize, (e as usize).min(c.w));
+            if y + 3 <= c.h && x0 < x1 {
+                c.pill(x0, y, x1, y + 3, 1.5, BAND_AMBER, 0.0);
+            }
         }
     }
 
@@ -223,6 +265,26 @@ impl Renderer {
 
     /// Render a 90x90 icon key: a large centered glyph with an optional small
     /// label beneath. Falls back to a plain text key if the font lacks the glyph.
+    /// A radio tile: standby frequency on top (white — the line the knob
+    /// tunes, carrying the field highlight) and active below (green). No
+    /// label — the tile sits directly beside its knob, whose side cell names
+    /// the radio.
+    pub fn radio_key(&self, standby: Option<&str>, active: Option<&str>, style: &Style) -> Vec<u8> {
+        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
+        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
+        self.accent(&mut c, style);
+        let mut stby_style = *style;
+        stby_style.value_color = [235, 235, 240];
+        self.value_line(&mut c, standby.unwrap_or("---"), 22.0, &stby_style, 30);
+        // Swap hint on its own middle row: tapping the tile trades the lines.
+        self.line(&mut c, &self.icons, "\u{f338}", 13.0, BAND_GRAY, 55);
+        let mut act_style = *style;
+        act_style.value_color = [70, 215, 90];
+        act_style.hl = None;
+        self.value_line(&mut c, active.unwrap_or("---"), 22.0, &act_style, 76);
+        self.finish(c, style)
+    }
+
     pub fn icon_key(&self, glyph: char, label: Option<&str>, style: &Style) -> Vec<u8> {
         if self.icons.lookup_glyph_index(glyph) == 0 {
             return self.key(label, None, style); // missing glyph -> show the label
@@ -335,7 +397,35 @@ impl Renderer {
             let Some((label, value)) = cell else { continue };
             let base = (i * cell_h) as i32;
             self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 34);
-            self.value_line(&mut c, value, STRIP_VALUE, style, base + 63);
+            // Tuning-step selector: two rings side by side, ordered like the
+            // digit groups on the tile — MHz left, kHz right — with an amber
+            // dot in whichever the knob is driving.
+            match value.as_str() {
+                STEP_FINE | STEP_COARSE => {
+                    let coarse = value == STEP_COARSE;
+                    const D: usize = 16; // ring diameter
+                    const GAP: usize = 8;
+                    let y0 = i * cell_h + 50;
+                    let x0 = (SIDE_W as usize - (2 * D + GAP)) / 2;
+                    // Approximate the cell gradient where the rings sit, so
+                    // their interiors blend into the tile face.
+                    let t = (y0 + D / 2 - i * cell_h) as f32 / cell_h as f32;
+                    let inner = mix(
+                        mix(style.bg_color, [255, 255, 255], 0.07),
+                        mix(style.bg_color, [0, 0, 0], 0.35),
+                        t,
+                    );
+                    for (j, x) in [x0, x0 + D + GAP].into_iter().enumerate() {
+                        c.pill(x, y0, x + D, y0 + D, D as f32 / 2.0, [110, 112, 120], 0.0);
+                        c.pill(x + 2, y0 + 2, x + D - 2, y0 + D - 2, (D - 4) as f32 / 2.0, inner, 0.0);
+                        // Left ring = MHz (coarse), right = kHz (fine).
+                        if (j == 0) == coarse {
+                            c.pill(x + 5, y0 + 5, x + D - 5, y0 + D - 5, (D - 10) as f32 / 2.0, BAND_AMBER, 0.0);
+                        }
+                    }
+                }
+                _ => self.value_line(&mut c, value, STRIP_VALUE, style, base + 63),
+            }
         }
         for i in 1..3 {
             c.fill_rect(6, i * cell_h, SIDE_W as usize - 6, i * cell_h + 1, [52, 54, 62]);

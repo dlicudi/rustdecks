@@ -28,6 +28,7 @@ fn main() -> ExitCode {
             eprintln!("       rustdecks tui [profile.yaml]");
             eprintln!("       rustdecks check <profile.yaml>");
             eprintln!("       rustdecks probe");
+            eprintln!("       rustdecks buzz [hex]      (cycle haptic patterns, or fire one)");
             eprintln!("       rustdecks simprobe [dataref]");
             return ExitCode::FAILURE;
         }
@@ -37,6 +38,9 @@ fn main() -> ExitCode {
 
     if arg == "probe" {
         return probe();
+    }
+    if arg == "buzz" {
+        return buzz(std::env::args().nth(2));
     }
     if arg == "simprobe" {
         return simprobe(std::env::args().nth(2));
@@ -154,6 +158,50 @@ fn check(path: Option<String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Haptic tuning: fire one raw pattern byte, or cycle the firmware's whole
+/// table (names from dlicudi/python-loupedeck-live) so the patterns for
+/// swap/toggle/guard can be chosen by feel.
+fn buzz(pattern: Option<String>) -> ExitCode {
+    const PATTERNS: &[(&str, u8)] = &[
+        ("SHORT", 0x01), ("MEDIUM", 0x0A), ("LONG", 0x0F), ("LOW", 0x31),
+        ("SHORT_LOW", 0x32), ("SHORT_LOWER", 0x33), ("LOWER", 0x40), ("LOWEST", 0x41),
+        ("DESCEND_SLOW", 0x46), ("DESCEND_MED", 0x47), ("DESCEND_FAST", 0x48),
+        ("ASCEND_SLOW", 0x52), ("ASCEND_MED", 0x53), ("ASCEND_FAST", 0x58),
+        ("REV_SLOWEST", 0x5E), ("REV_SLOW", 0x5F), ("REV_MED", 0x60),
+        ("REV_FAST", 0x61), ("REV_FASTER", 0x62), ("REV_FASTEST", 0x63),
+        ("RISE_FALL", 0x6A), ("BUZZ", 0x70), ("RUMBLE5", 0x77), ("RUMBLE4", 0x78),
+        ("RUMBLE3", 0x79), ("RUMBLE2", 0x7A), ("RUMBLE1", 0x7B),
+    ];
+    let Some(port) = LoupedeckLive::find_port() else {
+        eprintln!("no Loupedeck found (VID 0x2EC2). Is it plugged in?");
+        return ExitCode::FAILURE;
+    };
+    let mut dev = match LoupedeckLive::connect(&port) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("connect failed: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(hex) = pattern {
+        let Ok(byte) = u8::from_str_radix(hex.trim_start_matches("0x"), 16) else {
+            eprintln!("not a hex byte: {hex}");
+            return ExitCode::FAILURE;
+        };
+        println!("firing 0x{byte:02x}");
+        let _ = dev.vibrate_raw(byte);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        return ExitCode::SUCCESS;
+    }
+    println!("cycling {} patterns, 2s apart — note the ones you can feel:", PATTERNS.len());
+    for (name, byte) in PATTERNS {
+        println!("  0x{byte:02x}  {name}");
+        let _ = dev.vibrate_raw(*byte);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    ExitCode::SUCCESS
 }
 
 /// Hardware smoke test: connect, light up, and print input events for 15s.

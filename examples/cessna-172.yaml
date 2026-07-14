@@ -198,46 +198,58 @@ pages:
   # the matching encoder's draw shows the STANDBY value (one value per key). COM =
   # hz_833/1000 (scale 0.001); NAV = hz/100 (scale 0.01); ADF raw kHz. Key 11 MODE
   # shows the raw transponder_mode index (the source's 5-position switch list can't render).
-  # Encoders: source uses `encoder-mode` knobs — e0-e4 have only a long-press flip and
-  # NO cw/ccw; e5 is the transponder knob. rustdecks encoders have only turn/press, so the
-  # flip moves to `press` and the turns bind to standard FINE tuning (ADF has no standard
-  # tuning command, so its turns are unbound). e5 turns bump the 12 digits; the 34-digit
-  # variant used the source's mode toggle and isn't reachable here.
+  # Radios — deck-native: one tile per radio, sitting directly beside its
+  # own knob (COM1/COM2 by the left knobs, NAV1/NAV2 by the right). Each tile
+  # is standby over active (white / green, no label — the side cell names the
+  # radio) and the digit group the knob drives is always highlighted amber:
+  # kHz when fine, MHz when coarse. TAPPING THE TILE SWAPS; the knob push or
+  # a touch on its side cell toggles fine/coarse — the cell shows a dim dot
+  # (fine) or a big amber circle (coarse), and idle coarse falls back to
+  # fine after 10s. Long-press on a COM tile loads 121.5 guard into
+  # standby. ADF keeps one active-only tile beside its own knob (e2, no
+  # standard tuning command so its turns stay unbound); SQUAWK jumps to the
+  # transponder page; e5 bumps the squawk's 12 digits.
   radio:
     keys:
-      0: { draw: { text: COM1, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}" }, press: { command: sim/radios/com1_standy_flip } }
-      3: { draw: { text: NAV1, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}" }, press: { command: sim/radios/nav1_standy_flip } }
-      4: { draw: { text: COM2, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}" }, press: { command: sim/radios/com2_standy_flip } }
-      7: { draw: { text: NAV2, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}" }, press: { command: sim/radios/nav2_standy_flip } }
-      8: { draw: { text: ADF, value: sim/cockpit/radios/adf1_freq_hz, format: "{:.0}" }, press: { command: sim/radios/adf1_standy_flip } }
-      11: { draw: { text: MODE, value: sim/cockpit2/radios/actuators/transponder_mode, format: "{:.0}" } }
+      0: { draw: { standby: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e0, press: { command: sim/radios/com1_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      3: { draw: { standby: sim/cockpit/radios/nav1_stdby_freq_hz, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e3, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { standby: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e1, press: { command: sim/radios/com2_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      7: { draw: { standby: sim/cockpit/radios/nav2_stdby_freq_hz, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e4, press: { command: sim/radios/nav2_standy_flip } }
+      8: { draw: { text: ADF, value: sim/cockpit/radios/adf1_freq_hz, format: "{:.0}", accent: yellow }, press: { command: sim/radios/adf1_standy_flip } }
+      9: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      10: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      11: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}", accent: orange }, press: { page: transponder } }
     encoders:
       e0:
-        draw: { text: "C1 STBY", value: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
+        draw: { text: COM1 }
         turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
         turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
-        press: { command: sim/radios/com1_standy_flip }
+        turn_cw_coarse: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com1_coarse_down_833 }
       e1:
-        draw: { text: "C2 STBY", value: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
+        draw: { text: COM2 }
         turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
         turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
-        press: { command: sim/radios/com2_standy_flip }
+        turn_cw_coarse: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com2_coarse_down_833 }
       # ADF: source long-press flip -> press. No standard ADF tuning command exists, so turns unbound.
       e2:
         draw: { text: "ADF STBY", value: sim/cockpit/radios/adf1_stdby_freq_hz, format: "{:.0}" }
         press: { command: sim/radios/adf1_standy_flip }
       e3:
-        draw: { text: "N1 STBY", value: sim/cockpit/radios/nav1_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
+        draw: { text: NAV1 }
         turn_cw: { command: sim/radios/stby_nav1_fine_up }
         turn_ccw: { command: sim/radios/stby_nav1_fine_down }
-        press: { command: sim/radios/nav1_standy_flip }
+        turn_cw_coarse: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav1_coarse_down }
       e4:
-        draw: { text: "N2 STBY", value: sim/cockpit/radios/nav2_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
+        draw: { text: NAV2 }
         turn_cw: { command: sim/radios/stby_nav2_fine_up }
         turn_ccw: { command: sim/radios/stby_nav2_fine_down }
-        press: { command: sim/radios/nav2_standy_flip }
+        turn_cw_coarse: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav2_coarse_down }
       e5:
-        draw: { text: XPDR, value: sim/cockpit/radios/transponder_code, format: "{:.0}" }
+        draw: { text: XPDR }
         turn_cw: { command: sim/transponder/transponder_12_up }
         turn_ccw: { command: sim/transponder/transponder_12_down }
 

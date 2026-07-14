@@ -76,6 +76,12 @@ pub struct Key {
     /// A command held active for as long as the key is held (begin on touch,
     /// end on release) — a starter key. Exclusive with press/long_press.
     pub hold: Option<Action>,
+    /// This key is the tuning face for encoder `eN`: its value highlights the
+    /// digit group the encoder currently drives (amber — the fraction group
+    /// when fine, the integer group when coarse; the knob push or its side
+    /// cell toggles the step). Taps on the tile fire `press` as usual — on a
+    /// radio tile, the swap.
+    pub tune: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +91,12 @@ pub struct Encoder {
     pub draw: Option<Draw>,
     pub turn_cw: Option<Action>,
     pub turn_ccw: Option<Action>,
+    /// Fired instead of `turn_cw`/`turn_ccw` while the encoder is in coarse
+    /// mode. Touching the encoder's side-strip cell toggles fine/coarse (the
+    /// cell shows `»` while coarse); without these bindings the cell touch
+    /// acts as `press` and every detent is fine.
+    pub turn_cw_coarse: Option<Action>,
+    pub turn_ccw_coarse: Option<Action>,
     pub press: Option<Action>,
 }
 
@@ -108,6 +120,11 @@ pub struct Draw {
     pub text: Option<String>,
     /// Dataref path whose value is displayed.
     pub value: Option<String>,
+    /// Standby-frequency dataref: presence switches the key to a radio tile —
+    /// standby on top (white, carries the tuning-field highlight), the active
+    /// frequency (`value`) below in green, no label. The shared
+    /// `scale`/`offset`/`format` apply to both lines.
+    pub standby: Option<String>,
     /// Rust format string applied to the value, e.g. `"{:.0}"`. Default `"{}"`.
     pub format: Option<String>,
     pub scale: Option<f64>,
@@ -229,6 +246,14 @@ impl Profile {
                         ));
                     }
                 }
+                if let Some(t) = &key.tune {
+                    check_ids(name, "tune target", std::iter::once(t), 'e', 5)?;
+                    if key.hold.is_some() {
+                        return Err(format!(
+                            "page `{name}`: key {idx}: `tune` cannot be combined with `hold`"
+                        ));
+                    }
+                }
             }
             check_ids(name, "encoder", page.encoders.keys(), 'e', 5)?;
             check_ids(name, "led", page.leds.keys(), 'b', 7)?;
@@ -256,9 +281,15 @@ fn default_actions<'a>(
     encoders: &'a BTreeMap<String, Encoder>,
     leds: &'a BTreeMap<String, Led>,
 ) -> impl Iterator<Item = &'a Action> {
-    let encs = encoders
-        .values()
-        .flat_map(|e| [e.press.as_ref(), e.turn_cw.as_ref(), e.turn_ccw.as_ref()]);
+    let encs = encoders.values().flat_map(|e| {
+        [
+            e.press.as_ref(),
+            e.turn_cw.as_ref(),
+            e.turn_ccw.as_ref(),
+            e.turn_cw_coarse.as_ref(),
+            e.turn_ccw_coarse.as_ref(),
+        ]
+    });
     let leds = leds.values().map(|l| l.press.as_ref());
     encs.chain(leds).flatten()
 }
@@ -332,6 +363,16 @@ fn check_draw(ctx: &str, d: &Draw) -> Result<(), String> {
     } else if d.max.is_some() || d.low.is_some() {
         return Err(format!("{ctx}: `max`/`low` require `bars`"));
     }
+    if d.standby.is_some() {
+        if d.value.is_none() {
+            return Err(format!("{ctx}: `standby` requires `value` (the active frequency)"));
+        }
+        if d.icon.is_some() || d.lit_color.is_some() || d.bars.is_some() || d.text.is_some() {
+            return Err(format!(
+                "{ctx}: `standby` cannot be combined with `text`/`icon`/`lit_color`/`bars`"
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -369,6 +410,8 @@ impl Page {
                 e.press.as_ref(),
                 e.turn_cw.as_ref(),
                 e.turn_ccw.as_ref(),
+                e.turn_cw_coarse.as_ref(),
+                e.turn_ccw_coarse.as_ref(),
             ]
         });
         let leds = self.leds.values().map(|l| l.press.as_ref());

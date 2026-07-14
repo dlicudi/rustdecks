@@ -23,6 +23,7 @@ const DISPLAY_ID: [u8; 2] = [0x00, 0x4D]; // "\x00M"
 
 // Outbound action headers.
 const SET_BRIGHTNESS: u16 = 0x0409;
+const SET_VIBRATION: u16 = 0x041B;
 const SET_COLOR: u16 = 0x0702;
 const WRITE_FRAMEBUFF: u16 = 0xFF10;
 const DRAW: u16 = 0x050F;
@@ -45,6 +46,23 @@ const RIGHT_OFFSET: u16 = 420;
 const WS_UPGRADE_HEADER: &[u8] =
     b"GET /index.html\nHTTP/1.1\nConnection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Key: 123abc\n\n";
 
+/// Haptic patterns (the subset rustdecks uses of the firmware's table; the
+/// full list lives in dlicudi/python-loupedeck-live). The motor is weak —
+/// the gentle patterns are more audible than tactile — so these lean firm.
+/// `rustdecks buzz` cycles the whole table to tune the choices by feel.
+#[derive(Debug, Clone, Copy)]
+#[repr(u8)]
+pub enum Haptic {
+    /// A firm tick — touch feedback (e.g. a frequency swap landing).
+    Medium = 0x0A,
+    /// An attention-grabbing buzz — long-press actions (e.g. guard loaded).
+    Buzz = 0x70,
+    /// Rising sweep — stepping up to coarse tuning.
+    AscendFast = 0x58,
+    /// Falling sweep — dropping back to fine tuning.
+    DescendFast = 0x48,
+}
+
 /// An input event from the device, in profile vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -54,6 +72,8 @@ pub enum Event {
     EncoderTurn { index: u8, clockwise: bool },
     /// Encoder e0..=e5 pushed/released.
     EncoderPress { index: u8, pressed: bool },
+    /// The side-strip cell beside encoder e0..=e5 touched/released.
+    SideTouch { index: u8, pressed: bool },
     /// Round RGB button b0..=b7 pushed/released.
     Button { index: u8, pressed: bool },
 }
@@ -103,6 +123,16 @@ impl LoupedeckLive {
     pub fn set_brightness(&mut self, level: f32) -> io::Result<()> {
         let step = (level.clamp(0.0, 1.0) * 10.0).round() as u8;
         self.do_action(SET_BRIGHTNESS, &[step])
+    }
+
+    /// Fire a haptic pattern (the deck has a vibration motor, no speaker).
+    pub fn vibrate(&mut self, pattern: Haptic) -> io::Result<()> {
+        self.vibrate_raw(pattern as u8)
+    }
+
+    /// Fire a raw firmware haptic byte — for `rustdecks buzz` pattern tuning.
+    pub fn vibrate_raw(&mut self, pattern: u8) -> io::Result<()> {
+        self.do_action(SET_VIBRATION, &[pattern])
     }
 
     /// Set round button b0..=b7 LED color.
@@ -297,20 +327,27 @@ fn knob_index(id: u8) -> Option<u8> {
     (0x01..=0x06).contains(&id).then_some(id - 1)
 }
 
-/// Touch payload: data[1..3]=x, data[3..5]=y (big-endian). Only center touches
-/// map to a screen key; side-strip touches are ignored for now.
+/// Touch payload: data[1..3]=x, data[3..5]=y (big-endian). Center touches map
+/// to a screen key; a side-strip cell reports a `SideTouch` for the encoder
+/// beside it (the app decides what that means — step toggle or press).
 fn decode_touch(data: &[u8], end: bool) -> Option<Event> {
     if data.len() < 6 {
         return None;
     }
     let x = u16::from_be_bytes([data[1], data[2]]);
     let y = u16::from_be_bytes([data[3], data[4]]);
-    if !(CENTER_OFFSET..RIGHT_OFFSET).contains(&x) {
+    let row = (y / KEY_SIZE) as u8;
+    if row > 2 {
         return None;
     }
+    if x < CENTER_OFFSET {
+        return Some(Event::SideTouch { index: row, pressed: !end });
+    }
+    if x >= RIGHT_OFFSET {
+        return Some(Event::SideTouch { index: row + 3, pressed: !end });
+    }
     let col = ((x - CENTER_OFFSET) / KEY_SIZE) as u8;
-    let row = (y / KEY_SIZE) as u8;
-    if col > 3 || row > 2 {
+    if col > 3 {
         return None;
     }
     Some(Event::Key {
@@ -409,6 +446,25 @@ mod tests {
             decode_events(&[&[0x09, 0x4D, 0x01][..], &touch].concat()),
             vec![Event::Key { index: 5, pressed: true }]
         );
+    }
+
+    #[test]
+    fn side_strip_touch_maps_to_side_touch() {
+        // left strip x=30, y=95 (row 1) -> e1's cell touched
+        let touch = [0x00, 0x00, 30, 0x00, 95, 0x01];
+        assert_eq!(
+            decode_events(&[&[0x09, 0x4D, 0x01][..], &touch].concat()),
+            vec![Event::SideTouch { index: 1, pressed: true }]
+        );
+        // right strip x=450 (0x01C2), y=200 (row 2) -> e5; TOUCH_END releases
+        let touch = [0x00, 0x01, 0xC2, 0x00, 200, 0x01];
+        assert_eq!(
+            decode_events(&[&[0x09, 0x6D, 0x01][..], &touch].concat()),
+            vec![Event::SideTouch { index: 5, pressed: false }]
+        );
+        // below the strip rows -> nothing
+        let touch = [0x00, 0x00, 30, 0x01, 0x20, 0x01];
+        assert_eq!(decode_events(&[&[0x09, 0x4D, 0x01][..], &touch].concat()), vec![]);
     }
 
     #[test]
