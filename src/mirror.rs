@@ -10,6 +10,8 @@ pub type SharedDeck = Arc<Mutex<DeckState>>;
 pub struct DeckState {
     pub device: String,
     pub sim: String,
+    /// Loaded aircraft, "ICAO · description" ("" until known).
+    pub aircraft: String,
     pub page: String,
     pub keys: [KeyView; 12],
     pub left: [Cell; 3],

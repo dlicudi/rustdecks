@@ -24,6 +24,10 @@ pub struct Profile {
     pub brightness: f32,
     #[serde(default)]
     pub sim: Sim,
+    /// ICAO type this profile is built for; no-args startup matches it
+    /// against the sim's loaded aircraft to pick a profile automatically.
+    #[serde(default)]
+    pub aircraft: Option<String>,
     /// Encoders inherited by every page (a page may override per-id).
     #[serde(default)]
     pub encoders: BTreeMap<String, Encoder>,

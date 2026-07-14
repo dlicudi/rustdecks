@@ -19,6 +19,7 @@
 # root (e.g. b2 on a switches subpage goes back to switches_master).
 
 device: loupedeck-live
+aircraft: SR22  # matched against the sim's acf_ICAO by no-args autodetect
 brightness: 0.7
 sim:
   host: auto

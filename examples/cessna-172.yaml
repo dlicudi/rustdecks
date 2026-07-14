@@ -16,6 +16,7 @@
 # switches2 / audiopanel / views pages, which have no source file and are dropped.
 
 device: loupedeck-live
+aircraft: C172  # matched against the sim's acf_ICAO by no-args autodetect
 brightness: 0.7
 sim:
   host: auto

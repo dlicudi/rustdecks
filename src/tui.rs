@@ -339,18 +339,24 @@ fn ok_bad(text: &str) -> Style {
 }
 
 fn render_header(f: &mut Frame, area: Rect, s: &DeckState) {
-    let line = Line::from(vec![
+    let mut spans = vec![
         Span::styled(" rustdecks ", Style::default().fg(Color::Black).bg(Color::Cyan)),
         Span::raw("  deck: "),
         Span::styled(s.device.clone(), ok_bad(&s.device)),
         Span::raw("   sim: "),
         Span::styled(s.sim.clone(), ok_bad(&s.sim)),
+    ];
+    if !s.aircraft.is_empty() {
+        spans.push(Span::raw("   acft: "));
+        spans.push(Span::styled(s.aircraft.clone(), Style::default().fg(Color::Cyan)));
+    }
+    spans.extend([
         Span::raw("   data: "),
         Span::styled(format!("{:.0}/s", s.rate), Style::default().fg(Color::Yellow)),
         Span::raw("   redraw: "),
         Span::styled(format!("{:.0}/s", s.redraw_rate), Style::default().fg(Color::Magenta)),
     ]);
-    f.render_widget(Paragraph::new(line), area);
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn rgb(c: [u8; 3]) -> Color {

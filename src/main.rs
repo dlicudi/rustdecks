@@ -15,21 +15,24 @@ use rustdecks::config::Profile;
 use rustdecks::device::LoupedeckLive;
 use rustdecks::{app, render, sim};
 
-fn main() -> ExitCode {
-    const DEFAULT_PROFILE: &str = "examples/cirrus-sr22.yaml";
+/// Fallback profile when the sim can't be asked what aircraft is loaded.
+const DEFAULT_PROFILE: &str = "examples/cirrus-sr22.yaml";
+/// Directory scanned for profiles by aircraft autodetect.
+const PROFILE_DIR: &str = "examples";
 
+fn main() -> ExitCode {
     let arg = match std::env::args().nth(1) {
         Some(a) if a == "-h" || a == "--help" => {
-            eprintln!("usage: rustdecks                  (tui with {DEFAULT_PROFILE})");
+            eprintln!("usage: rustdecks                  (tui; profile picked by the sim's aircraft)");
             eprintln!("       rustdecks <profile.yaml>   (headless)");
-            eprintln!("       rustdecks tui <profile.yaml>");
+            eprintln!("       rustdecks tui [profile.yaml]");
             eprintln!("       rustdecks check <profile.yaml>");
             eprintln!("       rustdecks probe");
             eprintln!("       rustdecks simprobe [dataref]");
             return ExitCode::FAILURE;
         }
         Some(a) => a,
-        None => return tui(Some(DEFAULT_PROFILE.to_string())),
+        None => return tui(None),
     };
 
     if arg == "probe" {
@@ -70,12 +73,10 @@ fn main() -> ExitCode {
     }
 }
 
-/// Launch the terminal dashboard (monitor + virtual deck).
+/// Launch the terminal dashboard (monitor + virtual deck). Without an explicit
+/// profile, pick one by asking the sim what aircraft is loaded.
 fn tui(path: Option<String>) -> ExitCode {
-    let Some(path) = path else {
-        eprintln!("usage: rustdecks tui <profile.yaml>");
-        return ExitCode::FAILURE;
-    };
+    let path = path.unwrap_or_else(autodetect_profile);
     let yaml = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) => {
@@ -97,6 +98,37 @@ fn tui(path: Option<String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Pick the profile for a no-args launch: discover the sim, ask which
+/// aircraft is loaded, and take the first profile in `examples/` declaring
+/// that ICAO. Sim absent or nothing matching -> the default profile.
+fn autodetect_profile() -> String {
+    let host = match sim::discover(Duration::from_secs(2)) {
+        Some(a) => a.host,
+        None => "127.0.0.1".to_string(),
+    };
+    let Some(icao) = sim::loaded_aircraft(&host, 8086) else {
+        eprintln!("autodetect: no sim answered; using {DEFAULT_PROFILE}");
+        return DEFAULT_PROFILE.to_string();
+    };
+    let mut paths: Vec<_> = std::fs::read_dir(PROFILE_DIR)
+        .map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect())
+        .unwrap_or_default();
+    paths.sort();
+    for p in paths {
+        if p.extension().map_or(true, |x| x != "yaml") {
+            continue;
+        }
+        let Ok(yaml) = std::fs::read_to_string(&p) else { continue };
+        let Ok(profile) = Profile::parse(&yaml) else { continue };
+        if profile.aircraft.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&icao)) {
+            eprintln!("autodetect: sim reports {icao}; using {}", p.display());
+            return p.to_string_lossy().into_owned();
+        }
+    }
+    eprintln!("autodetect: sim reports {icao} but no profile declares it; using {DEFAULT_PROFILE}");
+    DEFAULT_PROFILE.to_string()
 }
 
 /// Parse and validate a profile without touching hardware or the sim.

@@ -259,6 +259,8 @@ struct App {
     events: VecDeque<String>,
     device_status: String,
     sim_status: String,
+    /// Loaded aircraft ("ICAO · description"), fetched once per sim session.
+    aircraft: String,
     /// Resolved sim host, kept for reconnects and status lines.
     sim_host: String,
     /// Handle back into the unified channel, for wiring up sim sessions that
@@ -307,6 +309,7 @@ impl App {
             events: VecDeque::new(),
             device_status,
             sim_status: format!("connecting {sim_host}"),
+            aircraft: String::new(),
             sim_host,
             tx,
             updates: 0,
@@ -344,6 +347,19 @@ impl App {
         self.cmd_ids.clear();
         self.values.clear();
         self.sim_status = format!("connected {}", self.sim_host);
+        // One-shot: the loaded aircraft for the TUI header. ICAO alone can't
+        // separate panel variants (both C172s report "C172"), so the descrip
+        // rides along. Won't refresh on a mid-session aircraft change until
+        // reconnect.
+        self.aircraft = {
+            let get = |name| self.sim.as_ref().and_then(|s| s.string_value(name));
+            let icao = get("sim/aircraft/view/acf_ICAO").unwrap_or_default();
+            let descrip = get("sim/aircraft/view/acf_descrip").unwrap_or_default();
+            match (icao.is_empty(), descrip.is_empty()) {
+                (false, false) => format!("{icao} \u{b7} {descrip}"),
+                _ => icao + &descrip,
+            }
+        };
         self.pending_page = Some(self.current_page.clone());
         if self.mirror.is_none() {
             println!("sim: Web API connected");
@@ -389,6 +405,7 @@ impl App {
     fn sim_down(&mut self) {
         self.sim = None;
         self.values.clear();
+        self.aircraft.clear();
         self.sim_status = format!("reconnecting {}", self.sim_host);
         spawn_sim_connector(self.sim_host.clone(), self.profile.sim.port, self.tx.clone());
         if self.mirror.is_none() {
@@ -853,6 +870,7 @@ impl App {
         let mut state = DeckState {
             device: self.device_status.clone(),
             sim: self.sim_status.clone(),
+            aircraft: self.aircraft.clone(),
             page: self.current_page.clone(),
             datarefs: self.dataref_views(),
             events: self.events.iter().cloned().collect(),
