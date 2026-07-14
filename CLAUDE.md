@@ -26,8 +26,21 @@ consult these (local clones):
   the source the profiles are ported from. The SR22 lives at
   `decks/cirrus-sr22/deckconfig/loupedecklive1/<page>.yaml`; each file maps 1:1 to a
   rustdecks page (`pfi`, `engine`, `ap`, `radio_com1`, `transponder`, `fms`, …).
-  A COM+NAV merged radio layout was tried and reverted — the user prefers the
-  source's one-radio-per-page division; don't re-merge.
+  Radios deliberately DEPART from the source: one deck-native `radios` page
+  (July 2026) — one tile per radio beside its own knob (standby / swap-hint /
+  active), tap = swap, knob push or side cell = coarse/fine toggle, amber
+  underline marks the tuned digit group. Don't resurrect per-radio mimic
+  pages; the old ones linger in the SR22/SF50 yamls only until flight-tested.
+- `~/GitHub/x-copilot` — the author's voice-commanded X-Plane copilot (Rust),
+  the other half of a two-way dataref/command exchange. Its `src/datarefs.rs`,
+  tool layer (`src/tools/`), and per-airframe profiles (`profiles/*.yaml`)
+  carry dataref/command names proven in flight: AP knob commands and status
+  datarefs, electrical-bus readbacks, TCAS target arrays, radio/transponder
+  actuators, sim pause/replay flags, and xlua study-level aircraft tricks
+  (MD-82, C90B). Its `src/livestate.rs` is the port of rustdecks' `src/sim.rs`,
+  so WebSocket-subscription fixes belong in both. When a dataref proves out in
+  either project, consider the other; x-copilot's CLAUDE.md carries the mirror
+  of this note.
 
 ### Subset constraints when porting
 
@@ -41,10 +54,21 @@ to what `Draw` supports — **one value per key**, numbers only:
 
 Document any such compromise in a comment on the page, as `pfi` does.
 
-Visuals are a rustdecks theme, not per-aircraft: every value readout renders on
-the 7-segment face automatically, labels in B612 — profiles don't pick fonts.
-`Draw` also has `accent` (a colored bar along the tile's bottom edge — the zone
-the device bezel half-shades at a normal viewing angle — e.g. to colour-match an
-index icon to its nav-button LED) and `dash_below` (a floor under which a readout
+## One theme, one layout language — across all aircraft
+
+There is a single rustdecks look and layout grammar; aircraft profiles differ in
+*which* datarefs, commands, and pages they carry, never in style. Per-aircraft
+themes are too much to maintain and defeat muscle memory — don't add styling
+knobs to profiles, and when adding a page to one aircraft, follow the
+conventions the other profiles already use (page names, tile placement,
+knob/tile pairing like the `radios` page, accent-color meanings). If a new
+aircraft seems to need a different visual treatment, that's a change to the
+theme in `src/render.rs`, discussed first — not a profile-local override.
+
+The theme itself: every value readout renders on the 7-segment face
+automatically, labels in B612 — profiles don't pick fonts. `Draw` also has
+`accent` (a colored bar along the tile's bottom edge — the zone the device
+bezel half-shades at a normal viewing angle — e.g. to colour-match an index
+icon to its nav-button LED) and `dash_below` (a floor under which a readout
 shows dashes instead of a number, like a PFD tape — e.g. airspeed under 20 kt).
 Annunciators render as a glowing LED bar on a dark tile, not a full-cell flood.
