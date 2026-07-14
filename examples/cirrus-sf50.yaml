@@ -1,0 +1,482 @@
+# Cirrus Vision Jet SF50 (Laminar) — Loupedeck Live profile.
+# NOT a cockpitdecks port (no SF50 exists upstream): designed fresh, following
+# the SR22 profile's conventions — same page set, nav buttons, accent palette
+# (green flight, orange engine, deepskyblue fuel/electrical, magenta GPS) —
+# adapted for the jet: N1/N2/ITT instead of RPM/EGT/CHT, fuel in POUNDS
+# (Perspective Touch shows LB), FF in PPH, gear keys, FADEC single lever
+# (no mixture encoder; e5 is the autothrottle speed dial instead).
+#
+# Radio swaps use the generic sim/radios/*_standy_flip commands, not the
+# G1000-family flip-flops: the generics work regardless of which Garmin stack
+# the airframe wires (verified live; the g1000 ones are dead on some panels).
+#
+# Custom SF50 systems come from the aircraft's xlua scripts (laminar/SF50/*):
+# ignition selector, engine start/stop button, fuel selector, oxygen master.
+# Every dataref/command below was resolved against a live X-Plane 12.4.3
+# session with the SF50 loaded.
+
+device: loupedeck-live
+aircraft: SF50  # matched against the sim's acf_ICAO by no-args autodetect
+brightness: 0.7
+sim:
+  host: auto
+  port: 8086
+
+home: index
+
+# --- inherited by every page (FCU-style encoder set, after the SR22 layout) ---
+
+encoders:
+  # No press on THR: an accidental knob push at cruise would firewall the
+  # single FADEC lever — dropped deliberately (same call as the SR22 profile).
+  e0:
+    draw: { text: THR, value: "sim/flightmodel/engine/ENGN_thro[0]", scale: 100.0, format: "{:.0}%" }
+    turn_cw: { command: sim/engines/throttle_up }
+    turn_ccw: { command: sim/engines/throttle_down }
+  e1:
+    draw: { text: HDG, value: sim/cockpit/autopilot/heading_mag, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/heading_up }
+    turn_ccw: { command: sim/autopilot/heading_down }
+    press: { command: sim/autopilot/heading_sync }
+  e2:
+    draw: { text: QNH, value: sim/cockpit/misc/barometer_setting, format: "{:.2}" }
+    turn_cw: { command: sim/instruments/barometer_up }
+    turn_ccw: { command: sim/instruments/barometer_down }
+    press: { command: sim/instruments/barometer_std }
+  e3:
+    draw: { text: ALT, value: sim/cockpit2/autopilot/altitude_dial_ft, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/altitude_up }
+    turn_ccw: { command: sim/autopilot/altitude_down }
+    press: { command: sim/autopilot/altitude_sync }
+  e4:
+    draw: { text: VS, value: sim/cockpit/autopilot/vertical_velocity, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/vertical_speed_up }
+    turn_ccw: { command: sim/autopilot/vertical_speed_down }
+    press: { command: sim/autopilot/vertical_speed_sync }
+  # Jet: the SR22's mixture knob becomes the autothrottle speed dial.
+  e5:
+    draw: { text: SPD, value: sim/cockpit2/autopilot/airspeed_dial_kts_mach, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/airspeed_up }
+    turn_ccw: { command: sim/autopilot/airspeed_down }
+    press: { command: sim/autopilot/airspeed_sync }
+
+# Nav LEDs: same layout as the SR22 profile.
+leds:
+  b0: { color: orange, press: { page: index } }
+  b1: { color: green, press: { page: pfi } }
+  b2: { color: blue, press: { page: switches_master } }
+  b3: { color: red, press: { page: ap } }
+  b4: { color: yellow, press: { page: radios } }
+  b5: { color: green, press: { page: engine } }
+  b6: { color: red, press: { page: fms } }
+  b7: { color: orange, press: { page: transponder } }
+
+pages:
+  # Home: icon menu. Accent bars colour-match the round nav button (b0..b7)
+  # that opens the same page. f072 (plane-departure) marks ground ops.
+  index:
+    keys:
+      0:  { draw: { icon: pfi, text: PFI, accent: green },          press: { page: pfi } }
+      1:  { draw: { icon: switches, text: SW, accent: blue },        press: { page: switches_master } }
+      2:  { draw: { icon: icing, text: ICE, accent: cyan },          press: { page: switches_icing } }
+      3:  { draw: { icon: weather, text: WX, accent: blue },         press: { page: weather } }
+      4:  { draw: { icon: autopilot, text: AP, accent: red },        press: { page: ap } }
+      5:  { draw: { icon: f072, text: GROUND, accent: orange },      press: { page: switches_ground } }
+      6:  { draw: { icon: radio, text: COM, accent: yellow },        press: { page: radios } }
+      7:  { draw: { icon: engine, text: ENG, accent: green },        press: { page: engine } }
+      8:  { draw: { icon: views, text: VIEW, accent: gray },         press: { page: views } }
+      9:  { draw: { icon: transponder, text: XPDR, accent: orange }, press: { page: transponder } }
+      10: { draw: { icon: fms, text: FMS, accent: red },             press: { page: fms } }
+      11: { draw: { icon: f0eb, text: LIGHTS, accent: yellow },      press: { page: switches_lights } }
+
+  # Primary flight instruments. Fuel is the Perspective Touch Fuel Qty box as
+  # one L/R bar tile, in POUNDS (kg -> lb 2.20462; 1000 lb usable per side,
+  # amber below 200 lb — approximate caution band, red at half that).
+  pfi:
+    keys:
+      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0} kt", dash_below: 20, accent: green } }   # PFD tape floor: dashes at rest
+      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}°", accent: green } }
+      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0} ft", accent: green } }
+      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}", accent: green } }
+      4: { draw: { text: "FUEL LB", scale: 2.20462, format: "{:.0}", max: 1000, low: 200, accent: deepskyblue,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> lb
+      5: { draw: { text: N1, value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
+      6: { draw: { text: ITT, value: "sim/cockpit2/engine/indicators/ITT_deg_C[0]", format: "{:.0}°", accent: orange } }
+      7: { draw: { text: AMP, value: "sim/cockpit2/electrical/battery_amps[0]", format: "{:.1} A", accent: deepskyblue } }
+      8: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}°", accent: green } }
+      9:  { draw: { text: "OIL P", value: sim/cockpit/warnings/annunciators/oil_pressure, lit_color: red } }
+      10: { draw: { text: "FUEL P", value: sim/cockpit/warnings/annunciators/fuel_pressure, lit_color: orange } }
+      11: { draw: { text: "WPT DIS", value: sim/cockpit2/radios/indicators/gps_dme_distance_nm, format: "{:.1} nm", accent: "#d040d0" } }
+    leds:
+      b1: { color: white }
+
+  # Autopilot — the GFC 700 mode keys, all standard commands (lamps light from
+  # each mode's 0/1 status dataref). AT is the SF50's autothrottle.
+  ap:
+    keys:
+      0: { draw: { text: AP, value: sim/cockpit2/autopilot/servos_on, lit_color: green }, press: { command: sim/autopilot/servos_toggle } }
+      1: { draw: { text: FD, value: sim/cockpit2/autopilot/flight_director_mode, lit_color: cyan }, press: { command: sim/autopilot/fdir_toggle } }
+      2: { draw: { text: HDG, value: sim/cockpit2/autopilot/heading_status, lit_color: green }, press: { command: sim/autopilot/heading } }
+      3: { draw: { text: ALT, value: sim/cockpit2/autopilot/altitude_hold_status, lit_color: green }, press: { command: sim/autopilot/altitude_hold } }
+      4: { draw: { text: NAV, value: sim/cockpit2/autopilot/nav_status, lit_color: green }, press: { command: sim/autopilot/NAV } }
+      5: { draw: { text: VNAV, value: sim/cockpit2/autopilot/vnav_armed, lit_color: cyan }, press: { command: sim/autopilot/vnav } }
+      6: { draw: { text: APR, value: sim/cockpit2/autopilot/approach_status, lit_color: green }, press: { command: sim/autopilot/approach } }
+      7: { draw: { text: AT, value: sim/cockpit2/autopilot/autothrottle_on, lit_color: cyan }, press: { command: sim/autopilot/autothrottle_toggle } }
+      8: { draw: { text: VS, value: sim/cockpit2/autopilot/vvi_status, lit_color: green }, press: { command: sim/autopilot/vertical_speed } }
+      9: { draw: { text: FLC, value: sim/cockpit2/autopilot/speed_status, lit_color: cyan }, press: { command: sim/autopilot/level_change } }
+      10: { draw: { text: "HSI GPS" }, press: { command: sim/autopilot/hsi_toggle_gps } }
+      11: { draw: { text: "HSI VOR" }, press: { command: sim/autopilot/hsi_toggle_nav } }
+    leds:
+      b3: { color: white }
+
+  # Electrical, gear and flaps. Gear keeps separate UP/DN keys (no toggle — a
+  # stray touch must never cycle the gear); the lamp between them lights green
+  # while the handle is down. FLAPS steps down on tap, up on long-press
+  # (SF50 detents: UP / 50% / 100%).
+  switches_master:
+    keys:
+      0: { draw: { text: BAT, value: "sim/cockpit2/electrical/battery_on[0]", lit_color: deepskyblue }, press: { command: sim/electrical/battery_1_toggle } }
+      1: { draw: { text: "GEN 1", value: "sim/cockpit2/electrical/generator_on[0]", lit_color: deepskyblue }, press: { command: sim/electrical/generator_1_toggle } }
+      2: { draw: { text: "GEN 2", value: "sim/cockpit2/electrical/generator_on[1]", lit_color: deepskyblue }, press: { command: sim/electrical/generator_2_toggle } }
+      3: { draw: { text: AVIONICS, value: sim/cockpit/electrical/avionics_on, lit_color: deepskyblue }, press: { command: sim/systems/avionics_toggle } }
+      4: { draw: { text: "GEAR UP" }, press: { command: sim/flight_controls/landing_gear_up } }
+      5: { draw: { text: GEAR, value: sim/cockpit2/controls/gear_handle_down, lit_color: green } }
+      6: { draw: { text: "GEAR DN" }, press: { command: sim/flight_controls/landing_gear_down } }
+      7: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_handle_deploy_ratio, scale: 100.0, format: "{:.0}%" }, press: { command: sim/flight_controls/flaps_down }, long_press: { command: sim/flight_controls/flaps_up } }
+      8: { draw: { text: MASTER, accent: blue } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white }
+
+  # Exterior lights. The SF50's xlua wires only the standard switches (no
+  # generic-light bank like the SR22's), so the page stays lean.
+  switches_lights:
+    keys:
+      0: { draw: { text: NAV, value: sim/cockpit2/switches/navigation_lights_on, lit_color: deepskyblue }, press: { command: sim/lights/nav_lights_toggle } }
+      1: { draw: { text: STROBE, value: sim/cockpit2/switches/strobe_lights_on, lit_color: deepskyblue }, press: { command: sim/lights/strobe_lights_toggle } }
+      2: { draw: { text: BEACON, value: sim/cockpit2/switches/beacon_on, lit_color: deepskyblue }, press: { command: sim/lights/beacon_lights_toggle } }
+      3: { draw: { text: LAND, value: sim/cockpit2/switches/landing_lights_on, lit_color: deepskyblue }, press: { command: sim/lights/landing_lights_toggle } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Ice protection — the SF50 is FIKI; its xlua drives the standard probe-heat
+  # datarefs (pilot/copilot pitot & static, AOA) plus windshield heat.
+  switches_icing:
+    keys:
+      0: { draw: { text: "PITOT P", value: sim/cockpit2/ice/ice_pitot_heat_on_pilot, lit_color: deepskyblue }, press: { command: sim/ice/pitot_heat0_tog } }
+      1: { draw: { text: "PITOT C", value: sim/cockpit2/ice/ice_pitot_heat_on_copilot, lit_color: deepskyblue }, press: { command: sim/ice/pitot_heat1_tog } }
+      2: { draw: { text: STATIC, value: sim/cockpit2/ice/ice_static_heat_on_pilot, lit_color: deepskyblue }, press: { command: sim/ice/static_heat0_tog } }
+      3: { draw: { text: AOA, value: sim/cockpit2/ice/ice_AOA_heat_on, lit_color: deepskyblue }, press: { command: sim/ice/AOA_heat0_tog } }
+      4: { draw: { text: WSHLD, value: sim/cockpit/switches/anti_ice_window_heat, lit_color: deepskyblue }, press: { command: sim/ice/window_heat_tog } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Ground ops / engine management, built on the SF50's own xlua systems:
+  # START is the start/stop button — long-press only, so a stray tap can't
+  # shut the engine down in flight. IGN shows the ignition selector position
+  # (0 off / 1 norm / 2 on); tap steps up, long-press steps down. FUEL SEL
+  # shows the raw tank-selector index (1 left / 2 both-auto / 3 right); the
+  # +/- keys step it. O2: tap on, long-press off.
+  switches_ground:
+    keys:
+      0: { draw: { text: "FUEL SEL", value: sim/cockpit2/fuel/fuel_tank_selector, format: "{:.0}" } }
+      1: { draw: { text: "SEL +" }, press: { command: laminar/SF50/fuel_selector_up } }
+      2: { draw: { text: "SEL -" }, press: { command: laminar/SF50/fuel_selector_dwn } }
+      3: { draw: { text: START }, long_press: { command: laminar/SF50/eng_start_stop_toggle } }
+      4: { draw: { text: IGN, value: laminar/SF50/ignition_position, format: "{:.0}" }, press: { command: laminar/SF50/ignition_up }, long_press: { command: laminar/SF50/ignition_down } }
+      5: { draw: { text: "PARK BRK", value: sim/cockpit2/controls/park_brake_valve, lit_color: red }, press: { command: sim/flight_controls/park_brake_valve_toggle } }
+      6: { draw: { text: BOOST, value: "sim/cockpit2/engine/actuators/fuel_pump_on[0]", lit_color: deepskyblue }, press: { command: sim/fuel/fuel_pump_1_tog } }
+      7: { draw: { text: O2, value: sim/cockpit2/oxygen/actuators/o2_valve_on, lit_color: deepskyblue }, press: { command: laminar/SF50/oxygen_master_on }, long_press: { command: laminar/SF50/oxygen_master_off } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Radios — deck-native: one tile per radio, sitting directly beside its
+  # own knob (COM1/COM2 by the left knobs, NAV1/NAV2 by the right). Each tile
+  # is standby over active (white / green, no label — the side cell names the
+  # radio) and the digit group the knob drives is always highlighted amber:
+  # kHz when fine, MHz when coarse. TAPPING THE TILE SWAPS; the knob push or
+  # a touch on its side cell toggles fine/coarse — the cell shows a dim dot
+  # (fine) or a big amber circle (coarse), and idle coarse falls back to
+  # fine after 10s. Long-press on a COM tile loads 121.5 guard into
+  # standby. SQUAWK jumps to the transponder page; e2/e5 turn the squawk
+  # digit pairs (push = IDENT). The middle cells stay deliberately empty.
+  # The per-radio pages below remain until this layout proves itself.
+  radios:
+    keys:
+      0: { draw: { standby: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e0, press: { command: sim/radios/com1_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      3: { draw: { standby: sim/cockpit/radios/nav1_stdby_freq_hz, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e3, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { standby: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e1, press: { command: sim/radios/com2_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      7: { draw: { standby: sim/cockpit/radios/nav2_stdby_freq_hz, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e4, press: { command: sim/radios/nav2_standy_flip } }
+      8: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      9: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      10: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}", accent: orange }, press: { page: transponder } }
+      11: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+    leds:
+      b4: { color: white }
+    encoders:
+      e0:
+        draw: { text: COM1 }
+        turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com1_coarse_down_833 }
+      e1:
+        draw: { text: COM2 }
+        turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com2_coarse_down_833 }
+      e2:
+        draw: { text: "SQK 12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+        press: { command: sim/transponder/transponder_ident }
+      e3:
+        draw: { text: NAV1 }
+        turn_cw: { command: sim/radios/stby_nav1_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav1_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav1_coarse_down }
+      e4:
+        draw: { text: NAV2 }
+        turn_cw: { command: sim/radios/stby_nav2_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav2_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav2_coarse_down }
+      e5:
+        draw: { text: "SQK 34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+        press: { command: sim/transponder/transponder_ident }
+
+  # COM1. Same layout as the SR22 pages: STBY/ACTIVE in MHz (kHz scale 0.001),
+  # 8.33-spacing tuning, generic swap, guard preset into standby, and the
+  # x-copilot push-to-talk pair (needs the x-copilot plugin; the lamp lights
+  # from the plugin's *_active dataref — mic actually open, not just touched).
+  # MIC selection (which COM transmits) is an equality the subset can't light,
+  # so MIC1 stays a plain command button.
+  radio_com1:
+    keys:
+      0: { draw: { text: STBY, value: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }, press: { command: sim/radios/com1_standy_flip } }
+      1: { draw: { text: "<> SWAP" }, press: { command: sim/radios/com1_standy_flip } }
+      2: { draw: { text: COM1, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}" } }
+      3: { draw: { text: AUDIO, value: sim/cockpit2/radios/actuators/audio_selection_com1, lit_color: deepskyblue }, press: { command: sim/audio_panel/monitor_audio_com1 } }
+      4: { draw: { text: "121.5", accent: red }, press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      5: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      6: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      7: { draw: { text: MIC1 }, press: { command: sim/audio_panel/transmit_audio_com1 } }
+      8: { draw: { text: COM1, accent: yellow } }
+      9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
+      10: { draw: { text: NAV1, accent: yellow }, press: { page: radio_nav1 } }
+      11: { draw: { text: NAV2, accent: yellow }, press: { page: radio_nav2 } }
+    leds:
+      b4: { color: white }
+    encoders:
+      e0:
+        draw: { text: "C1 MHz", value: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
+        turn_cw: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_coarse_down_833 }
+        press: { command: sim/radios/com1_standy_flip }
+      e1:
+        draw: { text: "C1 kHz", value: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
+        turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
+        press: { command: sim/radios/com1_standy_flip }
+
+  radio_com2:
+    keys:
+      0: { draw: { text: STBY, value: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }, press: { command: sim/radios/com2_standy_flip } }
+      1: { draw: { text: "<> SWAP" }, press: { command: sim/radios/com2_standy_flip } }
+      2: { draw: { text: COM2, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}" } }
+      3: { draw: { text: AUDIO, value: sim/cockpit2/radios/actuators/audio_selection_com2, lit_color: deepskyblue }, press: { command: sim/audio_panel/monitor_audio_com2 } }
+      4: { draw: { text: "121.5", accent: red }, press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      5: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      6: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      7: { draw: { text: MIC2 }, press: { command: sim/audio_panel/transmit_audio_com2 } }
+      8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
+      9: { draw: { text: COM2, accent: yellow } }
+      10: { draw: { text: NAV1, accent: yellow }, press: { page: radio_nav1 } }
+      11: { draw: { text: NAV2, accent: yellow }, press: { page: radio_nav2 } }
+    leds:
+      b4: { color: white, press: { page: radio_com1 } }
+    encoders:
+      e0:
+        draw: { text: "C2 MHz", value: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
+        turn_cw: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_coarse_down_833 }
+        press: { command: sim/radios/com2_standy_flip }
+      e1:
+        draw: { text: "C2 kHz", value: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, scale: 0.001, format: "{:.3}" }
+        turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
+        press: { command: sim/radios/com2_standy_flip }
+
+  # NAV1/NAV2. Frequencies are 10s of kHz -> MHz (scale 0.01). AUDIO lights
+  # from the standard monitor-selection dataref (the SR22 used its own
+  # aircraft's annunciators here).
+  radio_nav1:
+    keys:
+      0: { draw: { text: STBY, value: sim/cockpit/radios/nav1_stdby_freq_hz, scale: 0.01, format: "{:.2}" }, press: { command: sim/radios/nav1_standy_flip } }
+      1: { draw: { text: "<> SWAP" }, press: { command: sim/radios/nav1_standy_flip } }
+      2: { draw: { text: NAV1, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}" } }
+      3: { draw: { text: AUDIO, value: sim/cockpit2/radios/actuators/audio_selection_nav1, lit_color: deepskyblue }, press: { command: sim/audio_panel/monitor_audio_nav1 } }
+      8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
+      9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
+      10: { draw: { text: NAV1, accent: yellow } }
+      11: { draw: { text: NAV2, accent: yellow }, press: { page: radio_nav2 } }
+    leds:
+      b4: { color: white, press: { page: radio_com1 } }
+    encoders:
+      e0:
+        draw: { text: "N1 MHz", value: sim/cockpit/radios/nav1_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
+        turn_cw: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw: { command: sim/radios/stby_nav1_coarse_down }
+        press: { command: sim/radios/nav1_standy_flip }
+      e1:
+        draw: { text: "N1 kHz", value: sim/cockpit/radios/nav1_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
+        turn_cw: { command: sim/radios/stby_nav1_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav1_fine_down }
+        press: { command: sim/radios/nav1_standy_flip }
+
+  radio_nav2:
+    keys:
+      0: { draw: { text: STBY, value: sim/cockpit/radios/nav2_stdby_freq_hz, scale: 0.01, format: "{:.2}" }, press: { command: sim/radios/nav2_standy_flip } }
+      1: { draw: { text: "<> SWAP" }, press: { command: sim/radios/nav2_standy_flip } }
+      2: { draw: { text: NAV2, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}" } }
+      3: { draw: { text: AUDIO, value: sim/cockpit2/radios/actuators/audio_selection_nav2, lit_color: deepskyblue }, press: { command: sim/audio_panel/monitor_audio_nav2 } }
+      8: { draw: { text: COM1, accent: yellow }, press: { page: radio_com1 } }
+      9: { draw: { text: COM2, accent: yellow }, press: { page: radio_com2 } }
+      10: { draw: { text: NAV1, accent: yellow }, press: { page: radio_nav1 } }
+      11: { draw: { text: NAV2, accent: yellow } }
+    leds:
+      b4: { color: white, press: { page: radio_com1 } }
+    encoders:
+      e0:
+        draw: { text: "N2 MHz", value: sim/cockpit/radios/nav2_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
+        turn_cw: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw: { command: sim/radios/stby_nav2_coarse_down }
+        press: { command: sim/radios/nav2_standy_flip }
+      e1:
+        draw: { text: "N2 kHz", value: sim/cockpit/radios/nav2_stdby_freq_hz, scale: 0.01, format: "{:.2}" }
+        turn_cw: { command: sim/radios/stby_nav2_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav2_fine_down }
+        press: { command: sim/radios/nav2_standy_flip }
+
+  # Transponder — identical to the SR22 page (all standard commands). Key 0 is
+  # display-only; VFR presets 7000 (European VFR) via set-dataref; key 11 shows
+  # the raw mode index (the subset can't render mode names).
+  transponder:
+    keys:
+      0: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}" } }
+      1: { draw: { text: "+100" }, press: { command: sim/transponder/transponder_hundreds_up } }
+      2: { draw: { text: "+10" }, press: { command: sim/transponder/transponder_tens_up } }
+      3: { draw: { text: "+1" }, press: { command: sim/transponder/transponder_ones_up } }
+      4: { draw: { text: ON }, press: { command: sim/transponder/transponder_on } }
+      5: { draw: { text: OFF }, press: { command: sim/transponder/transponder_off } }
+      6: { draw: { text: STBY }, press: { command: sim/transponder/transponder_standby } }
+      7: { draw: { text: ALT }, press: { command: sim/transponder/transponder_alt } }
+      8: { draw: { text: IDENT, value: sim/cockpit/radios/transponder_id, lit_color: yellow }, press: { command: sim/transponder/transponder_ident } }
+      9: { draw: { text: TEST }, press: { command: sim/transponder/transponder_test } }
+      10: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+      11: { draw: { text: MODE, value: sim/cockpit2/radios/actuators/transponder_mode, format: "{:.0}" } }
+    leds:
+      b7: { color: white }
+    encoders:
+      e0:
+        draw: { text: "12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+      e3:
+        draw: { text: "34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+
+  # Engine — the FJ33 EIS block: N1/N2/ITT, oil, FF in PPH (kg/s -> lb/hr
+  # 7936.6), fuel bars in LB, plus ignition and the start/stop button (same
+  # long-press guard as the ground page).
+  engine:
+    keys:
+      0: { draw: { text: N1, value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
+      1: { draw: { text: N2, value: "sim/cockpit2/engine/indicators/N2_percent[0]", format: "{:.1}%", accent: orange } }
+      2: { draw: { text: ITT, value: "sim/cockpit2/engine/indicators/ITT_deg_C[0]", format: "{:.0}°", accent: orange } }
+      3: { draw: { text: "OIL P", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[0]", format: "{:.0}", accent: orange } }
+      4: { draw: { text: "OIL T", value: "sim/cockpit2/engine/indicators/oil_temperature_deg_C[0]", format: "{:.0}°", accent: orange } }
+      5: { draw: { text: "FF PPH", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]", scale: 7936.6, format: "{:.0}", accent: deepskyblue } }
+      6: { draw: { text: VOLTS, value: "sim/cockpit2/electrical/bus_volts[0]", format: "{:.1}", accent: deepskyblue } }
+      7: { draw: { text: AMP, value: "sim/cockpit2/electrical/battery_amps[0]", format: "{:.1}", accent: deepskyblue } }
+      8: { draw: { text: "FUEL LB", scale: 2.20462, format: "{:.0}", max: 1000, low: 200, accent: deepskyblue,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> lb
+      9: { draw: { text: IGN, value: laminar/SF50/ignition_position, format: "{:.0}" }, press: { command: laminar/SF50/ignition_up }, long_press: { command: laminar/SF50/ignition_down } }
+      10: { draw: { text: START }, long_press: { command: laminar/SF50/eng_start_stop_toggle } }
+      11: { draw: { text: "GEN A", value: "sim/cockpit2/electrical/generator_amps[0]", format: "{:.0}", accent: deepskyblue } }
+    leds:
+      b5: { color: white }
+
+  # FMS / nav data. Same numeric proxies as the SR22 page (waypoint ids and
+  # ETAs are strings the subset can't render). DTO fires the G1000-family
+  # direct-to — unverified against the Touch stack; if dead, it's a no-op.
+  fms:
+    keys:
+      0: { draw: { text: DIS, value: sim/cockpit2/radios/indicators/gps_dme_distance_nm, format: "{:.1} nm", accent: "#d040d0" } }
+      1: { draw: { text: ETE, value: sim/cockpit2/radios/indicators/gps_dme_time_min, format: "{:.0}", accent: "#d040d0" } }
+      2: { draw: { text: GS, value: sim/cockpit2/gauges/indicators/ground_speed_kt, format: "{:.0} kt", accent: green } }
+      3: { draw: { text: DTK, value: sim/cockpit2/radios/indicators/gps_bearing_deg_mag, format: "{:.0}°", accent: "#d040d0" } }
+      4: { draw: { text: WPT } }
+      5: { draw: { text: ETA } }
+      6: { draw: { text: BRG, value: sim/cockpit2/radios/indicators/gps_bearing_deg_mag, format: "{:.0}°", accent: "#d040d0" } }
+      7: { draw: { text: XTK, value: sim/cockpit2/radios/indicators/hsi_hdef_dots_pilot, format: "{:.1}", accent: "#d040d0" } }
+      8: { draw: { text: TRK, value: sim/cockpit2/gauges/indicators/ground_track_mag_pilot, format: "{:.0}°", accent: green } }
+      9: { draw: { text: DEST } }
+      10: { draw: { text: DTO }, press: { command: sim/GPS/g1000n3_direct } }
+      11: { draw: { text: "SRC CDI" }, press: { command: sim/autopilot/hsi_toggle_gps } }
+    leds:
+      b6: { color: white }
+
+  # Weather — aircraft-independent, same as the SR22 page.
+  weather:
+    keys:
+      0: { draw: { text: WDIR, value: "sim/weather/region/wind_direction_degt[0]", format: "{:.0}°" } }
+      1: { draw: { text: WSPD, value: "sim/weather/region/wind_speed_msc[0]", scale: 1.944, format: "{:.0} kt" } }   # m/s -> kts
+      2: { draw: { text: TEMP, value: "sim/weather/region/temperatures_aloft_deg_c[0]", format: "{:.0}°" } }
+      3: { draw: { text: "CLD 3", value: "sim/weather/region/cloud_coverage_percent[2]", scale: 100.0, format: "{:.0}%" } }
+      4: { draw: { text: VIS, value: sim/weather/region/visibility_reported_sm, format: "{:.0} sm" } }
+      5: { draw: { text: DEW, value: "sim/weather/region/dewpoint_deg_c[0]", format: "{:.0}°" } }
+      6: { draw: { text: TROPO, value: sim/weather/region/tropo_alt_m, scale: 3.28084, format: "{:.0} ft" } }   # m -> ft
+      7: { draw: { text: "CLD 2", value: "sim/weather/region/cloud_coverage_percent[1]", scale: 100.0, format: "{:.0}%" } }
+      8: { draw: { text: QNH, value: sim/weather/region/qnh_pas, scale: 0.0002953, format: "{:.2}" } }   # Pa -> inHg
+      9: { draw: { text: "QNH hPa", value: sim/weather/region/qnh_pas, scale: 0.01, format: "{:.0}" } }   # Pa -> hPa
+      10: { draw: { text: TRTMP, value: sim/weather/region/tropo_temp_c, format: "{:.0}°" } }
+      11: { draw: { text: "CLD 1", value: "sim/weather/region/cloud_coverage_percent[0]", scale: 100.0, format: "{:.0}%" } }
+
+  # Views — aircraft-independent, same as the SR22 page: recall on tap,
+  # store on long-press.
+  views:
+    keys:
+      0: { draw: { text: "LOOK 0" }, press: { command: sim/view/quick_look_0 }, long_press: { command: sim/view/quick_look_0_mem } }
+      1: { draw: { text: "LOOK 1" }, press: { command: sim/view/quick_look_1 }, long_press: { command: sim/view/quick_look_1_mem } }
+      2: { draw: { text: "LOOK 2" }, press: { command: sim/view/quick_look_2 }, long_press: { command: sim/view/quick_look_2_mem } }
+      3: { draw: { text: "LOOK 3" }, press: { command: sim/view/quick_look_3 }, long_press: { command: sim/view/quick_look_3_mem } }
+      4: { draw: { text: "LOOK 4" }, press: { command: sim/view/quick_look_4 }, long_press: { command: sim/view/quick_look_4_mem } }
+      5: { draw: { text: "LOOK 5" }, press: { command: sim/view/quick_look_5 }, long_press: { command: sim/view/quick_look_5_mem } }
+      6: { draw: { text: "LOOK 6" }, press: { command: sim/view/quick_look_6 }, long_press: { command: sim/view/quick_look_6_mem } }
+      7: { draw: { text: "LOOK 7" }, press: { command: sim/view/quick_look_7 }, long_press: { command: sim/view/quick_look_7_mem } }
+      8: { draw: { text: "3D CKPT" }, press: { command: sim/view/3d_cockpit_cmnd_look } }
+      9: { draw: { text: CHASE }, press: { command: sim/view/chase } }
+      10: { draw: { text: FORWARD }, press: { command: sim/view/forward_with_nothing } }
+      11: { draw: { text: PHYSICS }, press: { command: sim/view/show_physics_model } }
