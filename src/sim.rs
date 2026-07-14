@@ -145,6 +145,12 @@ impl Sim {
         })
     }
 
+    /// Read a string (`data`-type) dataref once over REST. One-shot only —
+    /// string datarefs stay outside the live subscription path.
+    pub fn string_value(&self, name: &str) -> Option<String> {
+        fetch_string(&self.agent, &self.rest_base, name)
+    }
+
     /// Resolve a command name to its id.
     pub fn command(&self, name: &str) -> Option<i64> {
         let url = format!("{}/commands?filter[name]={}", self.rest_base, name);
@@ -320,6 +326,53 @@ fn json_to_value(v: &Json) -> Option<DataValue> {
     None // string/data-type datarefs not handled yet
 }
 
+/// Ask a running sim which aircraft is loaded (ICAO type). REST-only — no
+/// WebSocket session — so startup profile autodetect can sniff and move on.
+pub fn loaded_aircraft(host: &str, port: u16) -> Option<String> {
+    let agent = ureq::builder().timeout(REST_TIMEOUT).build();
+    let base = format!("http://{host}:{port}/api/{}", detect_version(&agent, host, port));
+    fetch_string(&agent, &base, "sim/aircraft/view/acf_ICAO")
+}
+
+/// Resolve and fetch a string dataref over REST. The Web API returns byte
+/// arrays base64-encoded; decode and trim at the first NUL.
+fn fetch_string(agent: &ureq::Agent, rest_base: &str, name: &str) -> Option<String> {
+    let url = format!("{rest_base}/datarefs?filter[name]={name}");
+    let body: Json = agent.get(&url).call().ok()?.into_json().ok()?;
+    let id = body.get("data")?.as_array()?.first()?.get("id")?.as_i64()?;
+    let url = format!("{rest_base}/datarefs/{id}/value");
+    let body: Json = agent.get(&url).call().ok()?.into_json().ok()?;
+    let bytes = base64_decode(body.get("data")?.as_str()?)?;
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    Some(String::from_utf8_lossy(&bytes[..end]).trim().to_string())
+}
+
+/// Decode standard base64 (the Web API's encoding for `data` datarefs).
+/// Hand-rolled to keep the dependency list flat; rejects malformed input.
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// Split a dataref reference into its name and optional `[index]`.
 pub fn split_ref(s: &str) -> (&str, Option<usize>) {
     if let Some(open) = s.rfind('[') {
@@ -377,6 +430,16 @@ mod tests {
         assert_eq!(v.scalar(Some(1)), Some(20.0));
         assert_eq!(v.scalar(Some(9)), None);
         assert_eq!(DataValue::Num(5.0).scalar(Some(2)), Some(5.0));
+    }
+
+    #[test]
+    fn base64_decoding() {
+        // A real acf_ICAO payload from the Web API: "C172" + NUL padding.
+        let bytes = base64_decode("QzE3MgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==").unwrap();
+        let end = bytes.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&bytes[..end], b"C172");
+        assert_eq!(base64_decode("aGk="), Some(b"hi".to_vec()));
+        assert_eq!(base64_decode("not base64!"), None);
     }
 
     #[test]
