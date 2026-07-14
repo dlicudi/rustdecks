@@ -83,34 +83,40 @@ pages:
       3: { draw: { icon: gcu, text: G1000, accent: gray },           press: { page: g1000 } }
       4: { draw: { icon: radio, text: COM, accent: yellow },         press: { page: radio } }
       5: { draw: { icon: engine, text: ENG, accent: green },         press: { page: engine } }
-      6: { draw: { text: PEDAL, accent: gray },                      press: { page: pedestal } }
+      6: { draw: { icon: f037, text: PEDAL, accent: gray },          press: { page: pedestal } }   # f037 = the source's pedestal glyph
       7: { draw: { icon: transponder, text: XPDR, accent: orange },  press: { page: transponder } }
       8: { draw: { icon: weather, text: WX, accent: red },           press: { page: weather } }
 
   # Cessna 172 SP — primary flight instruments page.
   # Faithful port of cessna-172-sp/loupedecklive1/pfi.yaml within the rustdecks
   # subset (one value per key, annunciators lit at >= 0.5). Compromises:
-  #   - key 4 FUEL: litres -> US gal folds into scale (0.264172); shows L tank only.
+  #   - key 4 FUEL: the source's two single-tank keys merge into one L/R bar
+  #     gauge (28 gal/tank, low lamp at the G1000's 5 gal warning).
   #   - key 5 WIND: source draws a head/cross-wind vector from a multi-dataref trig
   #     formula the subset can't express, so it shows raw wind speed (kts) instead.
   #   - key 6 FLAPS: a `sweep` switch in the source; rustdecks binds only the "on"
   #     command (flaps_down), no toggle back up. Shows flap_ratio %.
   #   - keys 9/10: source stacks two warning lamps per key; each keeps its primary
   #     lamp as an annunciator (the 0/1 warning dataref lights at >= 0.5).
+  # Accents group the keys by system, matching the SR22 pfi — green flight,
+  # orange engine, deepskyblue fuel/electrical, magenta GPS (glass-cockpit
+  # color for GPS-derived data).
   pfi:
     keys:
-      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0}", dash_below: 20 } }   # PFD tape floor: dashes at rest, real IAS in flight
-      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}" } }
-      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0}" } }
-      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}" } }
-      4: { draw: { text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", scale: 0.264172, format: "{:.1}" } }   # L -> US gal
-      5: { draw: { text: WIND, value: sim/cockpit2/gauges/indicators/wind_speed_kts, format: "{:.0}" } }   # source draws a wind vector (multi-dataref trig); proxy: wind speed
-      6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_ratio, scale: 100.0, format: "{:.0}%" }, press: { command: sim/flight_controls/flaps_down } }
-      7: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}" } }
-      8: { draw: { text: RPM, value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}" } }
+      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0} kt", dash_below: 20, accent: green } }   # PFD tape floor: dashes at rest, real IAS in flight
+      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}°", accent: green } }
+      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0} ft", accent: green } }
+      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}", accent: green } }
+      4: { draw: { text: "FUEL GAL", scale: 0.3676, format: "{:.1}", max: 28, low: 5, accent: deepskyblue,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> US gal (/2.72)
+      5: { draw: { text: WIND, value: sim/cockpit2/gauges/indicators/wind_speed_kts, format: "{:.0} kt", accent: green } }   # source draws a wind vector (multi-dataref trig); proxy: wind speed
+      6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_ratio, scale: 100.0, format: "{:.0}%", accent: green }, press: { command: sim/flight_controls/flaps_down } }
+      7: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}°", accent: green } }
+      8: { draw: { text: RPM, value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}", accent: orange } }
       9:  { draw: { text: "OIL P", value: sim/cockpit/warnings/annunciators/oil_pressure, lit_color: red } }
       10: { draw: { text: FUEL, value: sim/cockpit/warnings/annunciators/fuel_pressure, lit_color: orange } }
-      11: { draw: { text: "WPT DIS", value: sim/cockpit2/radios/indicators/gps_dme_distance_nm, format: "{:.1}" } }
+      11: { draw: { text: "WPT DIS", value: sim/cockpit2/radios/indicators/gps_dme_distance_nm, format: "{:.1} nm", accent: "#d040d0" } }
 
   # Autopilot / FCU (ported from cessna-172-sp loupedecklive1/fcu.yaml).
   # Mode lamps light from each mode's 0/1 status dataref (annunciator: lit >= 0.5).
@@ -162,9 +168,10 @@ pages:
   # two-part annunciator keys; the subset shows ONE value per key, so each collapses
   # to its primary reading (paired secondary dropped): k0 RPM (drops MP), k1 fuel
   # flow (drops fuel PSI), k2 oil pressure (drops oil temp), k3 EGT (drops FF), k4
-  # vacuum (drops batt amps), k5 left fuel qty (drops right), k6 bus0 volts (drops
-  # bus1), k7 bus0 load amps (drops bus1). Single piston engine. Conversions folded
-  # into scale: FF kg/s -> US gal/hr (3600/0.8/3.78541 = 1188.78); fuel qty L -> US gal (0.264172).
+  # vacuum (drops batt amps), k5 both fuel tanks as one L/R bar gauge, k6 bus0
+  # volts (drops bus1), k7 bus0 load amps (drops bus1). Single piston engine.
+  # Conversions folded into scale: FF kg/s -> US gal/hr (3600/0.8/3.78541 =
+  # 1188.78); fuel qty kg -> US gal (/2.72 = 0.3676).
   engine:
     keys:
       0: { draw: { text: RPM, value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}" } }
@@ -172,7 +179,9 @@ pages:
       2: { draw: { text: "OIL P", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[0]", format: "{:.0}" } }
       3: { draw: { text: EGT, value: "sim/cockpit2/engine/indicators/EGT_deg_cel[0]", format: "{:.0}" } }
       4: { draw: { text: VAC, value: sim/cockpit/misc/vacuum, format: "{:.2}" } }
-      5: { draw: { text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", scale: 0.264172, format: "{:.1}" } }   # L -> US gal
+      5: { draw: { text: "FUEL GAL", scale: 0.3676, format: "{:.1}", max: 28, low: 5,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> US gal (/2.72)
       6: { draw: { text: VOLTS, value: "sim/cockpit2/electrical/bus_volts[0]", format: "{:.1}" } }
       7: { draw: { text: AMPS, value: "sim/cockpit2/electrical/bus_load_amps[0]", format: "{:.1}" } }
 
