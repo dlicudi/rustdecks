@@ -143,24 +143,22 @@ impl LoupedeckLive {
         self.do_action(SET_COLOR, &[key, rgb[0], rgb[1], rgb[2]])
     }
 
-    /// Draw a 90x90 RGB565-LE buffer to center key 0..=11.
+    /// Write a 90x90 RGB565-LE buffer to center key 0..=11. Not shown until
+    /// `refresh` — batch a burst of writes behind one refresh.
     pub fn draw_key(&mut self, index: u8, rgb565: &[u8]) -> io::Result<()> {
         let x = (index as u16 % 4) * KEY_SIZE + CENTER_OFFSET;
         let y = (index as u16 / 4) * KEY_SIZE;
-        self.write_framebuffer(x, y, KEY_SIZE, KEY_SIZE, rgb565)?;
-        self.refresh()
+        self.write_framebuffer(x, y, KEY_SIZE, KEY_SIZE, rgb565)
     }
 
-    /// Draw a 60x270 RGB565-LE buffer to the left side strip.
+    /// Write a 60x270 RGB565-LE buffer to the left side strip (see `refresh`).
     pub fn draw_left(&mut self, rgb565: &[u8]) -> io::Result<()> {
-        self.write_framebuffer(0, 0, SIDE_W, SIDE_H, rgb565)?;
-        self.refresh()
+        self.write_framebuffer(0, 0, SIDE_W, SIDE_H, rgb565)
     }
 
-    /// Draw a 60x270 RGB565-LE buffer to the right side strip.
+    /// Write a 60x270 RGB565-LE buffer to the right side strip (see `refresh`).
     pub fn draw_right(&mut self, rgb565: &[u8]) -> io::Result<()> {
-        self.write_framebuffer(RIGHT_OFFSET, 0, SIDE_W, SIDE_H, rgb565)?;
-        self.refresh()
+        self.write_framebuffer(RIGHT_OFFSET, 0, SIDE_W, SIDE_H, rgb565)
     }
 
     fn write_framebuffer(
@@ -188,7 +186,9 @@ impl LoupedeckLive {
         self.do_action(WRITE_FRAMEBUFF, &payload)
     }
 
-    fn refresh(&mut self) -> io::Result<()> {
+    /// Push every framebuffer written since the last refresh to the screen
+    /// (the whole panel is one display, so one refresh covers a burst).
+    pub fn refresh(&mut self) -> io::Result<()> {
         self.do_action(DRAW, &DISPLAY_ID)
     }
 
@@ -244,7 +244,7 @@ impl Reader {
 fn ws_frame(payload: &[u8]) -> Vec<u8> {
     let len = payload.len();
     let mut out = Vec::with_capacity(len + 14);
-    if len > 0x80 {
+    if len >= 0x80 {
         out.extend_from_slice(&[0x82, 0xFF, 0, 0, 0, 0]);
         out.extend_from_slice(&(len as u32).to_be_bytes()); // length at bytes 6..10
         out.extend_from_slice(&[0, 0, 0, 0]); // mask key
@@ -386,7 +386,7 @@ fn await_handshake(port: &mut dyn SerialPort) -> io::Result<bool> {
 }
 
 fn to_io(e: serialport::Error) -> io::Error {
-    io::Error::new(ErrorKind::Other, e.to_string())
+    io::Error::other(e.to_string())
 }
 
 #[cfg(test)]
@@ -407,6 +407,14 @@ mod tests {
         assert_eq!(&f[..2], &[0x82, 0xFF]);
         assert_eq!(&f[6..10], &200u32.to_be_bytes()); // length at bytes 6..10
         assert_eq!(f.len(), 14 + 200);
+    }
+
+    #[test]
+    fn boundary_length_uses_long_frame() {
+        // 0x80 + 128 would overflow the short form's length byte.
+        let f = ws_frame(&[0; 0x80]);
+        assert_eq!(&f[..2], &[0x82, 0xFF]);
+        assert_eq!(&f[6..10], &0x80u32.to_be_bytes());
     }
 
     #[test]

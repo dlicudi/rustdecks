@@ -1,11 +1,7 @@
 //! rustdecks — a lean Loupedeck Live controller for X-Plane 12.
 //!
-//! Build order (modules added as implemented):
-//!   config  ✓  profile schema + validation
-//!   sim        X-Plane 12 Web API client (beacon, REST ids, WS values)
-//!   device     Loupedeck Live serial driver
-//!   render     key/side-strip image composition
-//!   app        wiring: events -> actions, dataref updates -> redraws
+//! Command-line entry: run a profile (headless or under the TUI), validate
+//! one, or run the hardware/sim smoke tests.
 
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -51,22 +47,9 @@ fn main() -> ExitCode {
     if arg == "tui" {
         return tui(std::env::args().nth(2));
     }
-    let path = arg;
-
-    let yaml = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("cannot read {path}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-
-    let profile = match Profile::parse(&yaml) {
+    let profile = match load_profile(&arg) {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("{path}: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     match app::run(profile) {
         Ok(()) => ExitCode::SUCCESS,
@@ -81,19 +64,9 @@ fn main() -> ExitCode {
 /// profile, pick one by asking the sim what aircraft is loaded.
 fn tui(path: Option<String>) -> ExitCode {
     let path = path.unwrap_or_else(autodetect_profile);
-    let yaml = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("cannot read {path}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let profile = match Profile::parse(&yaml) {
+    let profile = match load_profile(&path) {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!("{path}: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     match rustdecks::tui::run(profile) {
         Ok(()) => ExitCode::SUCCESS,
@@ -102,6 +75,18 @@ fn tui(path: Option<String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Read and validate a profile, reporting any failure on stderr.
+fn load_profile(path: &str) -> Result<Profile, ExitCode> {
+    let yaml = std::fs::read_to_string(path).map_err(|e| {
+        eprintln!("cannot read {path}: {e}");
+        ExitCode::FAILURE
+    })?;
+    Profile::parse(&yaml).map_err(|e| {
+        eprintln!("{path}: {e}");
+        ExitCode::FAILURE
+    })
 }
 
 /// Pick the profile for a no-args launch: discover the sim, ask which
@@ -121,7 +106,7 @@ fn autodetect_profile() -> String {
         .unwrap_or_default();
     paths.sort();
     for p in paths {
-        if p.extension().map_or(true, |x| x != "yaml") {
+        if p.extension().is_none_or(|x| x != "yaml") {
             continue;
         }
         let Ok(yaml) = std::fs::read_to_string(&p) else { continue };
@@ -141,22 +126,12 @@ fn check(path: Option<String>) -> ExitCode {
         eprintln!("usage: rustdecks check <profile.yaml>");
         return ExitCode::FAILURE;
     };
-    let yaml = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("cannot read {path}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match Profile::parse(&yaml) {
+    match load_profile(&path) {
         Ok(p) => {
             println!("ok: {} pages, home `{}`", p.pages.len(), p.home);
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            eprintln!("{path}: {e}");
-            ExitCode::FAILURE
-        }
+        Err(code) => code,
     }
 }
 
@@ -251,6 +226,7 @@ fn probe() -> ExitCode {
         Some(("MIX".to_string(), "RICH".to_string())),
     ];
     let _ = dev.draw_left(&r.side_strip(&strip, &style));
+    let _ = dev.refresh();
     println!("rendered keys + left strip; now listening for input (15s)...");
 
     let deadline = Instant::now() + Duration::from_secs(15);

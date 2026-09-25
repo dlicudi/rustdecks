@@ -32,7 +32,7 @@ const CORNER_R: f32 = 12.0;
 
 /// Visual style for a rendered cell. Cockpit defaults: gold label, cyan value,
 /// near-black background.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     pub label_color: [u8; 3],
     pub value_color: [u8; 3],
@@ -93,7 +93,7 @@ pub const BAND_RED: [u8; 3] = [225, 60, 50];
 pub const BAND_GRAY: [u8; 3] = [120, 125, 135];
 
 /// One vertical tank in a `bar_key` gauge.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Bar {
     /// Small gray letter above the bar (e.g. `L`/`R`).
     pub tag: Option<char>,
@@ -183,6 +183,7 @@ impl Renderer {
 
     /// `value_line` centered on `cx` instead of the tile: bar-gauge readouts
     /// sit under their own bar, not the tile's midline.
+    #[allow(clippy::too_many_arguments)]
     fn value_line_at(
         &self,
         c: &mut Canvas,
@@ -443,6 +444,7 @@ impl Renderer {
     }
 
     /// `line` centered on `cx` instead of the tile.
+    #[allow(clippy::too_many_arguments)]
     fn line_at(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32, cx: f32) {
         let size = fit(font, text, size, c.w as f32 - 12.0);
         let glyphs: Vec<_> = text
@@ -454,7 +456,7 @@ impl Renderer {
         for (ch, m) in glyphs {
             let (metrics, bitmap) = font.rasterize(ch, size);
             let gx = (pen + metrics.xmin as f32).round() as i32;
-            let gy = baseline - metrics.ymin as i32 - metrics.height as i32;
+            let gy = baseline - metrics.ymin - metrics.height as i32;
             c.blit(&bitmap, metrics.width, metrics.height, gx, gy, color);
             pen += m.advance_width;
         }
@@ -544,8 +546,8 @@ impl Canvas {
                 }
                 if d > 0.0 {
                     let keep = (1.0 - d).max(0.0);
-                    for ch in 0..3 {
-                        px[ch] = (px[ch] as f32 * keep) as u8;
+                    for v in px.iter_mut() {
+                        *v = (*v as f32 * keep) as u8;
                     }
                 }
             }
@@ -554,6 +556,7 @@ impl Canvas {
 
     /// Fill a rounded rect (radius `r`) over [x0,x1) x [y0,y1) with antialiased
     /// edges; when `glow` > 0 it blooms softly into the surrounding pixels.
+    #[allow(clippy::too_many_arguments)]
     fn pill(&mut self, x0: usize, y0: usize, x1: usize, y1: usize, r: f32, color: [u8; 3], glow: f32) {
         let (bw, bh) = ((x1 - x0) as f32, (y1 - y0) as f32);
         let pad = glow.ceil() as i32;

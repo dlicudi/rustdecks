@@ -39,6 +39,7 @@ const KEY_CHARS: [char; 12] = ['1', '2', '3', '4', '5', '6', '7', '8', 'a', 's',
 const HIST: usize = 120;
 
 /// TUI-local state not carried by the mirror snapshot.
+#[derive(Default)]
 struct Ui {
     focus: usize, // focused encoder e0..e5 (keyboard turn/push target)
     /// Control held by the mouse button, released on mouse-up. Holding a key
@@ -52,12 +53,6 @@ enum Held {
     Key(u8),
     Button(u8),
     Encoder(u8),
-}
-
-impl Default for Ui {
-    fn default() -> Self {
-        Ui { focus: 0, held: None, data_hist: VecDeque::new(), redraw_hist: VecDeque::new() }
-    }
 }
 
 pub fn run(profile: Profile) -> Result<(), String> {

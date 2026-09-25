@@ -4,7 +4,7 @@
 //! Hardware vocabulary (Loupedeck Live):
 //!   - keys      `0..=11`  the 4x3 touch grid (90x90 each)
 //!   - encoders  `e0..=e5` six rotary knobs; `e0..e2` draw to the left
-//!                         side strip, `e3..e5` to the right (each cell 60x90)
+//!     side strip, `e3..e5` to the right (each cell 60x90)
 //!   - leds      `b0..=b7` eight round RGB buttons below the screen
 
 use std::collections::BTreeMap;

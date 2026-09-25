@@ -35,8 +35,9 @@ const SELECT_TIMEOUT: Duration = Duration::from_secs(10);
 enum AppEvent {
     Input(Event),
     Data(Update),
-    /// A (re)connected sim session, delivered by the connector thread.
-    SimUp(Sim, Receiver<Update>),
+    /// A (re)connected sim session and the host it was found at, delivered
+    /// by the connector thread.
+    SimUp(Sim, Receiver<Update>, String),
     /// The sim WebSocket thread exited; the session is gone.
     SimDown,
     /// A (re)connected deck (and its port), delivered by the connector thread.
@@ -93,23 +94,11 @@ fn run_inner(
     }
 
     // --- Simulator ---
-    let host = if profile.sim.host == "auto" {
-        match sim::discover(Duration::from_secs(5)) {
-            Some(a) => {
-                if verbose { println!("sim: X-Plane {} at {}", a.xplane_version, a.host); }
-                a.host
-            }
-            None => {
-                if verbose { println!("sim: no beacon; trying 127.0.0.1"); }
-                "127.0.0.1".to_string()
-            }
-        }
-    } else {
-        profile.sim.host.clone()
-    };
     // The deck still renders (icons, labels, nav, LEDs) without the sim, so we
-    // never block on it: a connector thread delivers each session as a SimUp
-    // event, retrying with backoff whenever the connection is missing or lost.
+    // never block on it — not even on beacon discovery: a connector thread
+    // finds the sim and delivers each session as a SimUp event, retrying with
+    // backoff (and re-discovering) whenever the connection is missing or lost.
+    let host = profile.sim.host.clone();
     if verbose { println!("sim: connecting {host}:{}", profile.sim.port); }
 
     let renderer = Renderer::new()?;
@@ -223,12 +212,20 @@ fn watch_sim(updates: Receiver<Update>, tx: mpsc::Sender<AppEvent>) {
 
 /// Connect to the sim, retrying with exponential backoff, and deliver the
 /// session as a SimUp event. One-shot: the thread exits once it connects.
+/// `host` may be `"auto"`: each attempt then listens for the X-Plane beacon
+/// (falling back to 127.0.0.1), so a sim started later elsewhere is found.
 fn spawn_sim_connector(host: String, port: u16, tx: mpsc::Sender<AppEvent>) {
     thread::spawn(move || {
         let mut delay = Duration::from_secs(1);
         loop {
-            if let Ok((sim, updates)) = Sim::connect(&host, port) {
-                let _ = tx.send(AppEvent::SimUp(sim, updates));
+            let target = if host == "auto" {
+                sim::discover(Duration::from_secs(2))
+                    .map_or_else(|| "127.0.0.1".to_string(), |a| a.host)
+            } else {
+                host.clone()
+            };
+            if let Ok((sim, updates)) = Sim::connect(&target, port) {
+                let _ = tx.send(AppEvent::SimUp(sim, updates, target));
                 return;
             }
             thread::sleep(delay);
@@ -237,13 +234,25 @@ fn spawn_sim_connector(host: String, port: u16, tx: mpsc::Sender<AppEvent>) {
     });
 }
 
-/// A surface that can show text, for change-tracking. Side strips track per row.
-#[derive(PartialEq, Eq, Hash, Clone, Copy)]
-enum Surface {
-    Key(u8),
-    Left,
-    Right,
+/// What one key shows, fully resolved: both the device render input and the
+/// change-tracking key (a redraw happens only when this differs).
+#[derive(Debug, Clone, PartialEq)]
+enum Tile {
+    Blank,
+    /// Nav/menu key: an icon glyph with an optional label.
+    Icon { glyph: char, label: Option<String>, style: Style },
+    /// Warning lamp, lit at value >= 0.5.
+    Annunciator { label: String, lit: bool, color: [u8; 3] },
+    /// One or two vertical tanks with readouts.
+    Bars { label: Option<String>, bars: Vec<render::Bar>, style: Style },
+    /// Standby over active frequency.
+    Radio { stby: Option<String>, act: Option<String>, style: Style },
+    /// A label and/or value readout; label-only renders as a button.
+    Text { label: Option<String>, value: Option<String>, style: Style },
 }
+
+/// A side strip's three (label, value) cells, top to bottom.
+type Strip = [Option<(String, String)>; 3];
 
 struct App {
     profile: Profile,
@@ -253,11 +262,13 @@ struct App {
     values: HashMap<i64, DataValue>,
     dr_ids: HashMap<String, i64>,
     cmd_ids: HashMap<String, i64>,
+    /// Dataref ids with a live subscription this session (the current page's).
+    subscribed: Vec<i64>,
     current_page: String,
     pending_page: Option<String>,
     /// Current page's encoders/leds, profile defaults merged with page overrides.
-    eff_encoders: HashMap<String, Encoder>,
-    eff_leds: HashMap<String, Led>,
+    eff_encoders: [Option<Encoder>; 6],
+    eff_leds: [Option<Led>; 8],
     key_pressed: [bool; 12],
     /// When a held key has a `long_press` bound: the press time, so the
     /// release can pick between the short and long action.
@@ -275,8 +286,12 @@ struct App {
     side_touched: [bool; 6],
 
     btn_pressed: [bool; 8],
-    /// Last rendered text content per surface, to suppress redundant redraws.
-    last: HashMap<Surface, String>,
+    /// Last tile pushed per key and last cells per strip (left, right), to
+    /// suppress redundant redraws.
+    last_keys: [Option<Tile>; 12],
+    last_strips: [Option<Strip>; 2],
+    /// Framebuffers written since the last screen refresh.
+    unrefreshed: bool,
     /// TUI mirror (None when driving only the physical deck).
     mirror: Option<SharedDeck>,
     events: VecDeque<String>,
@@ -284,7 +299,7 @@ struct App {
     sim_status: String,
     /// Loaded aircraft ("ICAO · description"), fetched once per sim session.
     aircraft: String,
-    /// Resolved sim host, kept for reconnects and status lines.
+    /// Configured sim host (may be `"auto"`), kept for reconnects.
     sim_host: String,
     /// Handle back into the unified channel, for wiring up sim sessions that
     /// arrive after startup (update watching + reconnect).
@@ -318,10 +333,11 @@ impl App {
             values: HashMap::new(),
             dr_ids: HashMap::new(),
             cmd_ids: HashMap::new(),
+            subscribed: Vec::new(),
             current_page: String::new(),
             pending_page: None,
-            eff_encoders: HashMap::new(),
-            eff_leds: HashMap::new(),
+            eff_encoders: Default::default(),
+            eff_leds: Default::default(),
             key_pressed: [false; 12],
             key_down: [None; 12],
             key_hold: std::array::from_fn(|_| None),
@@ -329,7 +345,9 @@ impl App {
             enc_sel: [None; 6],
             side_touched: [false; 6],
             btn_pressed: [false; 8],
-            last: HashMap::new(),
+            last_keys: Default::default(),
+            last_strips: Default::default(),
+            unrefreshed: false,
             mirror,
             events: VecDeque::new(),
             device_status,
@@ -351,11 +369,15 @@ impl App {
         match ev {
             AppEvent::Input(e) => self.handle_input(e),
             AppEvent::Data(u) => {
-                self.values.insert(u.id, u.value);
+                // Updates still in flight for a page just left are dropped,
+                // so its values don't linger in the TUI's dataref panel.
+                if self.subscribed.contains(&u.id) {
+                    self.values.insert(u.id, u.value);
+                }
                 self.updates += 1;
                 self.total_updates += 1;
             }
-            AppEvent::SimUp(sim, updates) => self.sim_up(sim, updates),
+            AppEvent::SimUp(sim, updates, host) => self.sim_up(sim, updates, host),
             AppEvent::SimDown => self.sim_down(),
             AppEvent::DeviceUp(device, port) => self.device_up(device, port),
             AppEvent::DeviceDown => self.device_down(),
@@ -365,13 +387,14 @@ impl App {
     /// Adopt a fresh sim session, then re-run the current page so dataref and
     /// command ids are re-resolved and subscriptions re-established (an X-Plane
     /// restart invalidates every previously resolved id).
-    fn sim_up(&mut self, sim: Sim, updates: Receiver<Update>) {
+    fn sim_up(&mut self, sim: Sim, updates: Receiver<Update>, host: String) {
         watch_sim(updates, self.tx.clone());
         self.sim = Some(sim);
         self.dr_ids.clear();
         self.cmd_ids.clear();
         self.values.clear();
-        self.sim_status = format!("connected {}", self.sim_host);
+        self.subscribed.clear();
+        self.sim_status = format!("connected {host}");
         // One-shot: the loaded aircraft for the TUI header. ICAO alone can't
         // separate panel variants (both C172s report "C172"), so the descrip
         // rides along. Won't refresh on a mid-session aircraft change until
@@ -387,7 +410,7 @@ impl App {
         };
         self.pending_page = Some(self.current_page.clone());
         if self.mirror.is_none() {
-            println!("sim: Web API connected");
+            println!("sim: Web API connected at {host}");
         }
         self.log_line("sim connected".to_string());
     }
@@ -418,6 +441,7 @@ impl App {
     /// The deck was unplugged: drop the handle and start reconnecting.
     fn device_down(&mut self) {
         self.device = None;
+        self.reset_inputs();
         self.device_status = "reconnecting".to_string();
         spawn_device_connector(self.tx.clone());
         if self.mirror.is_none() {
@@ -426,10 +450,35 @@ impl App {
         self.log_line("device lost".to_string());
     }
 
+    /// Forget all held-input state. An unplugged deck never sends its
+    /// releases: without this the first touch after a replug isn't a rising
+    /// edge (swallowed), and a held `hold` command would stay active.
+    fn reset_inputs(&mut self) {
+        for i in 0..12 {
+            if let Some(command) = self.key_hold[i].take() {
+                self.end_command(&command);
+            }
+        }
+        self.key_pressed = [false; 12];
+        self.key_down = [None; 12];
+        self.enc_pressed = [false; 6];
+        self.side_touched = [false; 6];
+        self.btn_pressed = [false; 8];
+    }
+
+    fn end_command(&mut self, command: &str) {
+        if let Some(id) = self.command_id(command) {
+            if let Some(s) = self.sim.as_ref() {
+                s.end_command(id);
+            }
+        }
+    }
+
     /// The sim WebSocket died: blank the stale values and start reconnecting.
     fn sim_down(&mut self) {
         self.sim = None;
         self.values.clear();
+        self.subscribed.clear();
         self.aircraft.clear();
         self.sim_status = format!("reconnecting {}", self.sim_host);
         spawn_sim_connector(self.sim_host.clone(), self.profile.sim.port, self.tx.clone());
@@ -526,11 +575,7 @@ impl App {
             }
         } else if !pressed && was {
             if let Some(command) = self.key_hold[i].take() {
-                if let Some(id) = self.command_id(&command) {
-                    if let Some(s) = self.sim.as_ref() {
-                        s.end_command(id);
-                    }
-                }
+                self.end_command(&command);
             } else if let Some(at) = self.key_down[i].take() {
                 let long = at.elapsed() >= LONG_PRESS;
                 let action = if long {
@@ -594,15 +639,21 @@ impl App {
     fn hold_action(&self, index: u8) -> Option<Action> {
         self.page().keys.get(&index)?.hold.clone()
     }
+    fn encoder(&self, index: u8) -> Option<&Encoder> {
+        self.eff_encoders.get(index as usize)?.as_ref()
+    }
+    fn led(&self, index: u8) -> Option<&Led> {
+        self.eff_leds.get(index as usize)?.as_ref()
+    }
+
     /// Whether this encoder has coarse turn bindings (a fine/coarse toggle).
     fn encoder_is_stepped(&self, index: u8) -> bool {
-        self.eff_encoders
-            .get(&format!("e{index}"))
+        self.encoder(index)
             .is_some_and(|e| e.turn_cw_coarse.is_some() || e.turn_ccw_coarse.is_some())
     }
 
     fn encoder_turn_action(&self, index: u8, cw: bool) -> Option<Action> {
-        let e = self.eff_encoders.get(&format!("e{index}"))?;
+        let e = self.encoder(index)?;
         let (fine, coarse) = if cw {
             (&e.turn_cw, &e.turn_cw_coarse)
         } else {
@@ -615,10 +666,10 @@ impl App {
         }
     }
     fn encoder_press_action(&self, index: u8) -> Option<Action> {
-        self.eff_encoders.get(&format!("e{index}"))?.press.clone()
+        self.encoder(index)?.press.clone()
     }
     fn led_action(&self, index: u8) -> Option<Action> {
-        self.eff_leds.get(&format!("b{index}"))?.press.clone()
+        self.led(index)?.press.clone()
     }
 
     fn execute(&mut self, action: Action) {
@@ -631,10 +682,10 @@ impl App {
                 }
             }
             Action::SetDataref { dataref, value } => {
-                let (name, _) = sim::split_ref(&dataref);
+                let (name, index) = sim::split_ref(&dataref);
                 if let Some(id) = self.dataref_id(name) {
                     if let Some(s) = self.sim.as_ref() {
-                        s.set_dataref(id, value);
+                        s.set_dataref(id, index, value);
                     }
                 }
             }
@@ -652,14 +703,17 @@ impl App {
         self.current_page = name.to_string();
         // Fresh page, fresh fields: never inherit a stale selection.
         self.enc_sel = [None; 6];
-        self.last.clear();
+        self.last_keys = Default::default();
+        self.last_strips = Default::default();
 
         // Merge inherited defaults with this page's encoders/leds (page wins per id).
         let page = &self.profile.pages[name];
-        self.eff_encoders = merge(&self.profile.encoders, &page.encoders);
-        self.eff_leds = merge(&self.profile.leds, &page.leds);
+        self.eff_encoders = merge(&self.profile.encoders, &page.encoders, 'e');
+        self.eff_leds = merge(&self.profile.leds, &page.leds, 'b');
 
-        // Resolve and subscribe every dataref the page displays.
+        // Resolve every dataref the page displays; subscribe the newcomers
+        // and drop the ones only the previous page showed, so hidden pages
+        // stop streaming. Shared refs keep their subscription and value.
         let refs = self.page_value_refs();
         let mut ids = Vec::new();
         for r in refs {
@@ -671,102 +725,90 @@ impl App {
             }
         }
         if let Some(s) = self.sim.as_ref() {
-            s.subscribe(&ids);
+            let gone: Vec<i64> = self.subscribed.iter().filter(|id| !ids.contains(id)).copied().collect();
+            let new: Vec<i64> = ids.iter().filter(|id| !self.subscribed.contains(id)).copied().collect();
+            s.unsubscribe(&gone);
+            s.subscribe(&new);
+            self.values.retain(|id, _| ids.contains(id));
+            self.subscribed = ids;
         }
 
         // Static LED colors.
         for b in 0..8u8 {
-            if let Some(led) = self.eff_leds.get(&format!("b{b}")) {
-                if let Some(rgb) = led.color.as_deref().and_then(render::parse_color) {
-                    self.dev_set_color(b, rgb);
-                }
+            if let Some(rgb) = self.led(b).and_then(|l| l.color.as_deref()).and_then(render::parse_color) {
+                self.dev_set_color(b, rgb);
             }
         }
 
-        // Full redraw.
-        for k in 0..12u8 {
-            self.render_key(k);
-        }
-        self.render_strip(Surface::Left);
-        self.render_strip(Surface::Right);
+        // Full redraw (the caches were just cleared).
+        self.redraw_changed();
     }
 
-    /// Recompute and redraw only the surfaces whose text changed.
+    /// Recompute every surface, write only those that changed, then refresh
+    /// the screen once for the whole burst.
     fn redraw_changed(&mut self) {
         for k in 0..12u8 {
             self.render_key(k);
         }
-        self.render_strip(Surface::Left);
-        self.render_strip(Surface::Right);
+        self.render_strip(0);
+        self.render_strip(1);
+        if std::mem::take(&mut self.unrefreshed) {
+            if let Some(d) = self.device.as_mut() {
+                let _ = d.refresh();
+            }
+        }
     }
 
-    fn render_key(&mut self, index: u8) {
-        let draw = self.page().keys.get(&index).and_then(|k| k.draw.as_ref());
-        // No draw on this page: blank the key so leftovers from a prior page
-        // (e.g. the index menu's icons) don't linger after a page switch.
-        let Some(draw) = draw else {
-            let content = String::new();
-            if self.last.get(&Surface::Key(index)) == Some(&content) {
-                return;
-            }
-            let buf = self.renderer.key(None, None, &Style::default());
-            if self.dev_draw_key(index, &buf) {
-                self.last.insert(Surface::Key(index), content);
-            }
-            return;
-        };
+    /// Resolve what key `index` shows right now.
+    fn tile(&self, index: u8) -> Tile {
+        let Some(key) = self.page().keys.get(&index) else { return Tile::Blank };
+        // No draw: blank, so leftovers from a prior page (e.g. the index
+        // menu's icons) don't linger after a page switch.
+        let Some(draw) = key.draw.as_ref() else { return Tile::Blank };
+        let mut style = style_for(draw);
+        // A tuning face always highlights the digit group its encoder is
+        // driving: the fraction (fine) by default, the integer group while
+        // coarse is selected — the knob's target is never a mystery.
+        if let Some(enc) = self.key_tune(index) {
+            style.hl = Some(match self.enc_sel[enc as usize] {
+                Some((true, _)) => render::HlField::Int,
+                _ => render::HlField::Frac,
+            });
+        }
 
-        // Icon: an icon glyph (optionally with a label) — for nav/menu keys.
         if let Some(glyph) = draw.icon.as_deref().and_then(render::icon_glyph) {
-            let label = draw.text.clone();
-            let content = format!("I\u{0}{glyph}\u{0}{}", label.as_deref().unwrap_or(""));
-            if self.last.get(&Surface::Key(index)) == Some(&content) {
-                return;
-            }
-            let style = style_for(draw);
-            let buf = self.renderer.icon_key(glyph, label.as_deref(), &style);
-            if self.dev_draw_key(index, &buf) {
-                self.last.insert(Surface::Key(index), content);
-            }
-            return;
+            return Tile::Icon { glyph, label: draw.text.clone(), style };
         }
 
         // Annunciator: lit_color present -> on/off rendering driven by the value.
-        if let Some(lit_color) = draw.lit_color.as_deref().and_then(render::parse_color) {
-            let lit = self.value_number(draw).map(|v| v >= 0.5).unwrap_or(false);
-            let label = draw.text.clone().unwrap_or_default();
-            let content = format!("A\u{0}{lit}\u{0}{label}");
-            if self.last.get(&Surface::Key(index)) == Some(&content) {
-                return;
-            }
-            let buf = self.renderer.annunciator(&label, lit, lit_color, &Style::default());
-            if self.dev_draw_key(index, &buf) {
-                self.last.insert(Surface::Key(index), content);
-            }
-            return;
+        if let Some(color) = draw.lit_color.as_deref().and_then(render::parse_color) {
+            let lit = self.value_number(draw).is_some_and(|v| v >= 0.5);
+            return Tile::Annunciator { label: draw.text.clone().unwrap_or_default(), lit, color };
         }
 
         // Bar gauge: one or two vertical tanks (e.g. fuel L/R) with readouts,
         // banded green/amber/red against `low`; gray dashes while no data.
         if let Some(specs) = &draw.bars {
             let max = draw.max.unwrap_or(1.0);
-            let bars: Vec<render::Bar> = specs
+            let low = draw.low.unwrap_or(f64::NEG_INFINITY);
+            let bars = specs
                 .iter()
                 .map(|spec| {
                     let tag = spec.tag.as_ref().and_then(|t| t.chars().next());
                     match self.ref_number(&spec.value, draw) {
-                        Some(v) => {
-                            let low = draw.low.unwrap_or(f64::NEG_INFINITY);
-                            let color = if v < low / 2.0 {
+                        Some(v) => render::Bar {
+                            tag,
+                            // Quantized so sub-pixel value jitter doesn't force redraws.
+                            frac: ((v / max) as f32 * 64.0).round() / 64.0,
+                            text: format_value(draw.format.as_deref().unwrap_or("{}"), v),
+                            color: if v < low / 2.0 {
                                 render::BAND_RED
                             } else if v < low {
                                 render::BAND_AMBER
                             } else {
                                 render::BAND_GREEN
-                            };
-                            let text = format_value(draw.format.as_deref().unwrap_or("{}"), v);
-                            render::Bar { tag, frac: (v / max) as f32, text, color }
-                        }
+                            },
+                        },
                         None => render::Bar {
                             tag,
                             frac: 0.0,
@@ -776,21 +818,7 @@ impl App {
                     }
                 })
                 .collect();
-            let label = draw.text.clone();
-            // Quantize frac so sub-pixel value jitter doesn't force redraws.
-            let content: String = bars
-                .iter()
-                .map(|b| format!("G\u{0}{:?}{}{:?}{:?}", b.tag, (b.frac * 64.0).round(), b.text, b.color))
-                .chain(label.clone())
-                .collect();
-            if self.last.get(&Surface::Key(index)) == Some(&content) {
-                return;
-            }
-            let buf = self.renderer.bar_key(label.as_deref(), &bars, &style_for(draw));
-            if self.dev_draw_key(index, &buf) {
-                self.last.insert(Surface::Key(index), content);
-            }
-            return;
+            return Tile::Bars { label: draw.text.clone(), bars, style };
         }
 
         // Radio tile: standby (white, top) over active (green, bottom); the
@@ -798,99 +826,66 @@ impl App {
         if let Some(stby_ref) = &draw.standby {
             let fmt = draw.format.as_deref().unwrap_or("{}");
             let stby = self.ref_number(stby_ref, draw).map(|v| format_value(fmt, v));
-            let act = self.value_text(draw);
-            let mut style = style_for(draw);
-            if let Some(enc) = self.key_tune(index) {
-                style.hl = match self.enc_sel[enc as usize] {
-                    Some((true, _)) => Some(render::HlField::Int),
-                    _ => Some(render::HlField::Frac),
-                };
-            }
-            let content = format!(
-                "R\u{0}{}\u{0}{}\u{0}{:?}",
-                stby.as_deref().unwrap_or(""),
-                act.as_deref().unwrap_or(""),
-                style.hl
-            );
-            if self.last.get(&Surface::Key(index)) == Some(&content) {
-                return;
-            }
-            let buf = self.renderer.radio_key(stby.as_deref(), act.as_deref(), &style);
-            if self.dev_draw_key(index, &buf) {
-                self.last.insert(Surface::Key(index), content);
-            }
-            return;
+            return Tile::Radio { stby, act: self.value_text(draw), style };
         }
 
-        let label = draw.text.clone();
         // A value-bound key with no data yet shows dashes on the segment face;
         // only keys with no binding at all render as label buttons.
         let value = self
             .value_text(draw)
             .or_else(|| draw.value.as_ref().map(|_| "---".to_string()));
-        let mut style = style_for(draw);
         // Label-only keys render as a raised button when something happens on
         // press; an inert one (a page cluster's current tab) renders latched in.
-        style.pressable = self
-            .page()
-            .keys
-            .get(&index)
-            .is_some_and(|k| k.press.is_some() || k.long_press.is_some() || k.hold.is_some());
+        style.pressable = key.press.is_some() || key.long_press.is_some() || key.hold.is_some();
         // Only buttons render press state, so value tiles don't redraw on taps.
         style.pressed = value.is_none() && self.key_pressed[index as usize];
-        // A tuning face always highlights the digit group its encoder is
-        // driving: the fraction (fine) by default, the integer group while
-        // coarse is selected — the knob's target is never a mystery.
-        if let Some(enc) = self.key_tune(index) {
-            style.hl = match self.enc_sel[enc as usize] {
-                Some((true, _)) => Some(render::HlField::Int),
-                _ => Some(render::HlField::Frac),
-            };
-        }
-        let content = format!(
-            "{}\u{0}{}\u{0}{}\u{0}{:?}",
-            label.as_deref().unwrap_or(""),
-            value.as_deref().unwrap_or(""),
-            style.pressed,
-            style.hl
-        );
-        if self.last.get(&Surface::Key(index)) == Some(&content) {
+        Tile::Text { label: draw.text.clone(), value, style }
+    }
+
+    fn render_key(&mut self, index: u8) {
+        let tile = self.tile(index);
+        let slot = index as usize;
+        if self.last_keys[slot].as_ref() == Some(&tile) {
             return;
         }
-        let buf = self.renderer.key(label.as_deref(), value.as_deref(), &style);
-        if self.dev_draw_key(index, &buf) {
-            self.last.insert(Surface::Key(index), content);
+        let r = &self.renderer;
+        let buf = match &tile {
+            Tile::Blank => r.key(None, None, &Style::default()),
+            Tile::Icon { glyph, label, style } => r.icon_key(*glyph, label.as_deref(), style),
+            Tile::Annunciator { label, lit, color } => {
+                r.annunciator(label, *lit, *color, &Style::default())
+            }
+            Tile::Bars { label, bars, style } => r.bar_key(label.as_deref(), bars, style),
+            Tile::Radio { stby, act, style } => r.radio_key(stby.as_deref(), act.as_deref(), style),
+            Tile::Text { label, value, style } => r.key(label.as_deref(), value.as_deref(), style),
+        };
+        if self.dev_write(|d| d.draw_key(index, &buf)) {
+            self.last_keys[slot] = Some(tile);
         }
     }
 
-    fn render_strip(&mut self, side: Surface) {
-        let base = if side == Surface::Left { 0 } else { 3 };
-        let cells: [Option<(String, String)>; 3] =
-            [self.enc_cell(base), self.enc_cell(base + 1), self.enc_cell(base + 2)];
-        let content = format!("{cells:?}");
-        if self.last.get(&side) == Some(&content) {
+    /// Redraw side strip 0 (left, e0..e2) or 1 (right, e3..e5) if its cells changed.
+    fn render_strip(&mut self, side: usize) {
+        let base = side as u8 * 3;
+        let cells: Strip = [self.enc_cell(base), self.enc_cell(base + 1), self.enc_cell(base + 2)];
+        if self.last_strips[side].as_ref() == Some(&cells) {
             return;
         }
         let buf = self.renderer.side_strip(&cells, &Style::default());
-        if self.dev_draw_strip(side == Surface::Left, &buf) {
-            self.last.insert(side, content);
+        if self.dev_write(|d| if side == 0 { d.draw_left(&buf) } else { d.draw_right(&buf) }) {
+            self.last_strips[side] = Some(cells);
         }
     }
 
-    // Device draws are no-ops (returning success) when running without hardware.
-    // Both count toward the redraw meter: they're only reached after the `last`
-    // change-tracking cache misses, so they equal the work actually pushed.
-    fn dev_draw_key(&mut self, index: u8, buf: &[u8]) -> bool {
+    /// Write one framebuffer (a no-op success without hardware); the screen
+    /// refresh follows once per burst in `redraw_changed`. Counts toward the
+    /// redraw meter: it's only reached after the change-tracking cache
+    /// misses, so it equals the work actually pushed.
+    fn dev_write(&mut self, write: impl FnOnce(&mut LoupedeckLive) -> std::io::Result<()>) -> bool {
         self.redraws += 1;
         self.total_redraws += 1;
-        self.device.as_mut().map_or(true, |d| d.draw_key(index, buf).is_ok())
-    }
-    fn dev_draw_strip(&mut self, left: bool, buf: &[u8]) -> bool {
-        self.redraws += 1;
-        self.total_redraws += 1;
-        self.device.as_mut().map_or(true, |d| {
-            if left { d.draw_left(buf) } else { d.draw_right(buf) }.is_ok()
-        })
+        self.unrefreshed = true;
+        self.device.as_mut().is_none_or(|d| write(d).is_ok())
     }
     fn dev_set_color(&mut self, index: u8, rgb: [u8; 3]) {
         if let Some(d) = self.device.as_mut() {
@@ -899,7 +894,7 @@ impl App {
     }
 
     fn enc_cell(&self, index: u8) -> Option<(String, String)> {
-        let draw = self.eff_encoders.get(&format!("e{index}"))?.draw.as_ref()?;
+        let draw = self.encoder(index)?.draw.as_ref()?;
         let mut label = draw.text.clone().unwrap_or_default();
         // Same rule as keys: bound but no data yet -> dashes, unbound -> blank.
         let mut value = self
@@ -951,7 +946,7 @@ impl App {
     /// Every dataref reference shown on the current page (keys + encoders).
     fn page_value_refs(&self) -> Vec<String> {
         let keys = self.page().keys.values().filter_map(|k| k.draw.as_ref());
-        let encs = self.eff_encoders.values().filter_map(|e| e.draw.as_ref());
+        let encs = self.eff_encoders.iter().flatten().filter_map(|e| e.draw.as_ref());
         keys.chain(encs)
             .flat_map(|d| {
                 let bars = d.bars.iter().flatten().map(|b| b.value.clone());
@@ -1057,52 +1052,49 @@ impl App {
         }
     }
 
+    /// The TUI's view of a key, derived from the same `Tile` the deck draws.
     fn key_view(&self, index: u8) -> KeyView {
-        let Some(draw) = self.page().keys.get(&index).and_then(|k| k.draw.as_ref()) else {
-            return KeyView::default();
-        };
-        let label = draw.text.clone().unwrap_or_default();
-        let accent = draw.accent.as_deref().and_then(render::parse_color);
-        if draw.icon.is_some() {
-            return KeyView { kind: KeyKind::Icon, label, accent, ..Default::default() };
-        }
-        if let Some(rgb) = draw.lit_color.as_deref().and_then(render::parse_color) {
-            let lit = self.value_number(draw).map(|v| v >= 0.5).unwrap_or(false);
-            return KeyView {
-                kind: KeyKind::Annunciator { lit },
-                label,
-                lit_rgb: rgb,
-                accent,
-                ..Default::default()
-            };
-        }
-        // Radio tile in the terminal mirror: standby rides the label slot
-        // (top line), active the value slot — same stacking as the device.
-        if let Some(stby_ref) = &draw.standby {
-            let fmt = draw.format.as_deref().unwrap_or("{}");
-            let stby = self
-                .ref_number(stby_ref, draw)
-                .map(|v| format_value(fmt, v))
-                .unwrap_or_else(|| "---".to_string());
-            return KeyView {
-                kind: KeyKind::Text,
-                label: stby,
-                value: self.value_text(draw).unwrap_or_else(|| "---".to_string()),
-                accent,
-                ..Default::default()
-            };
-        }
-        KeyView {
+        let text = |label: String, value: String, style: &Style| KeyView {
             kind: KeyKind::Text,
             label,
-            value: self.value_text(draw).unwrap_or_default(),
-            accent,
+            value,
+            accent: style.accent,
             ..Default::default()
+        };
+        match self.tile(index) {
+            Tile::Blank => KeyView::default(),
+            Tile::Icon { label, style, .. } => KeyView {
+                kind: KeyKind::Icon,
+                label: label.unwrap_or_default(),
+                accent: style.accent,
+                ..Default::default()
+            },
+            Tile::Annunciator { label, lit, color } => KeyView {
+                kind: KeyKind::Annunciator { lit },
+                label,
+                lit_rgb: color,
+                ..Default::default()
+            },
+            // Bars: the tank readouts side by side on the value line.
+            Tile::Bars { label, bars, style } => {
+                let readouts: Vec<&str> = bars.iter().map(|b| b.text.as_str()).collect();
+                text(label.unwrap_or_default(), readouts.join(" "), &style)
+            }
+            // Radio: standby rides the label slot (top line), active the
+            // value slot — same stacking as the device.
+            Tile::Radio { stby, act, style } => text(
+                stby.unwrap_or_else(|| "---".to_string()),
+                act.unwrap_or_else(|| "---".to_string()),
+                &style,
+            ),
+            Tile::Text { label, value, style } => {
+                text(label.unwrap_or_default(), value.unwrap_or_default(), &style)
+            }
         }
     }
 
     fn led_view(&self, index: u8) -> LedView {
-        let Some(led) = self.eff_leds.get(&format!("b{index}")) else {
+        let Some(led) = self.led(index) else {
             return LedView::default();
         };
         let rgb = led.color.as_deref().and_then(render::parse_color);
@@ -1143,16 +1135,22 @@ enum Input {
     Btn,
 }
 
-/// Merge inherited defaults with page overrides (page wins per id).
-fn merge<T: Clone>(
+/// Merge inherited defaults with page overrides (page wins per id) into a
+/// slot per hardware index (`e0..e5` / `b0..b7`; ids were validated at load).
+fn merge<T: Clone, const N: usize>(
     defaults: &std::collections::BTreeMap<String, T>,
     page: &std::collections::BTreeMap<String, T>,
-) -> HashMap<String, T> {
-    let mut m: HashMap<String, T> = defaults.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    for (k, v) in page {
-        m.insert(k.clone(), v.clone());
+    prefix: char,
+) -> [Option<T>; N] {
+    let mut out = std::array::from_fn(|_| None);
+    for (id, v) in defaults.iter().chain(page) {
+        if let Some(slot) = id.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok()) {
+            if slot < N {
+                out[slot] = Some(v.clone());
+            }
+        }
     }
-    m
+    out
 }
 
 fn style_for(draw: &Draw) -> Style {
@@ -1232,7 +1230,7 @@ mod tests {
         spawn_sim_connector("127.0.0.1".to_string(), port, tx.clone());
 
         // First session comes up; hold the handle so the WS thread stays alive.
-        let AppEvent::SimUp(_sim, updates) = recv(&rx) else { panic!("expected SimUp") };
+        let AppEvent::SimUp(_sim, updates, _) = recv(&rx) else { panic!("expected SimUp") };
         watch_sim(updates, tx.clone());
         let mut server_ws = conn_rx.recv_timeout(Duration::from_secs(10)).unwrap();
 
@@ -1471,6 +1469,66 @@ pages:
         assert_eq!(app.key_hold[0].as_deref(), Some("sim/starters/engage_starter_1"));
         app.handle_input(Event::Key { index: 0, pressed: false });
         assert_eq!(app.key_hold[0], None);
+    }
+
+    /// An unplugged deck never sends its releases: resetting input state
+    /// makes the first touch after a replug a rising edge again.
+    #[test]
+    fn reset_inputs_unsticks_held_key() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: GO }, press: { page: go } }\n  go: {}\n";
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+
+        app.handle_input(Event::Key { index: 0, pressed: true });
+        app.pending_page = None;
+        // Unplugged mid-touch: no release arrives. Replugged, touched again.
+        app.reset_inputs();
+        app.handle_input(Event::Key { index: 0, pressed: true });
+        assert_eq!(app.pending_page.as_deref(), Some("go"));
+    }
+
+    /// Updates for datarefs the current page doesn't subscribe (in flight
+    /// from a page just left) are dropped.
+    #[test]
+    fn updates_for_unsubscribed_refs_are_dropped() {
+        let yaml = "home: main\npages:\n  main: {}\n";
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.subscribed = vec![1];
+        app.apply(AppEvent::Data(Update { id: 1, value: DataValue::Num(1.0) }));
+        app.apply(AppEvent::Data(Update { id: 2, value: DataValue::Num(2.0) }));
+        assert!(app.values.contains_key(&1));
+        assert!(!app.values.contains_key(&2));
+    }
+
+    /// The TUI mirror derives from the same tile the deck draws, so bar
+    /// gauges show their readouts there too.
+    #[test]
+    fn bar_gauge_mirrors_readouts() {
+        let yaml = concat!(
+            "home: main\npages:\n  main:\n    keys:\n",
+            "      0: { draw: { text: FUEL, max: 40, low: 10, format: \"{:.0}\", bars: [ { value: \"f/q[0]\", tag: L }, { value: \"f/q[1]\", tag: R } ] } }\n"
+        );
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        app.load_page("main");
+        app.dr_ids.insert("f/q".to_string(), 1);
+        app.values.insert(1, DataValue::Array(vec![24.0, 3.0]));
+        let view = app.key_view(0);
+        assert_eq!((view.label.as_str(), view.value.as_str()), ("FUEL", "24 3"));
+        let Tile::Bars { bars, .. } = app.tile(0) else { panic!("expected bars") };
+        assert_eq!(bars[0].color, render::BAND_GREEN);
+        assert_eq!(bars[1].color, render::BAND_RED); // under half of `low`
     }
 
     /// `dash_below` shows dashes under the floor, the real number at or above.

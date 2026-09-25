@@ -5,11 +5,12 @@
 //! command/dataref writes. One thread owns the socket; callers talk to it
 //! through channels, so no async runtime is needed.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 use tungstenite::stream::MaybeTlsStream;
@@ -17,12 +18,20 @@ use tungstenite::Message;
 
 const BEACON_GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 1, 1);
 const BEACON_PORT: u16 = 49707;
-const WS_READ_TIMEOUT: Duration = Duration::from_millis(50);
+/// The WS thread only drains outgoing requests between reads, so this bounds
+/// input-to-sim latency (and the tap-scheduler's timing granularity).
+const WS_READ_TIMEOUT: Duration = Duration::from_millis(10);
 /// REST lookups run on the app's main loop, so keep the worst case short:
 /// while X-Plane is still loading, every unresolved name costs one timeout.
 const REST_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long a momentary command is held active before release (see `run_command`).
 const TAP_HOLD: Duration = Duration::from_millis(50);
+/// How long a command stays released before the next queued tap of it begins:
+/// at least one sim frame, or X-Plane never sees the gap and merges the taps.
+const TAP_GAP: Duration = Duration::from_millis(40);
+/// Taps of one command queued beyond this are dropped, so a fast spin can't
+/// leave the knob "running on" for seconds after the hand stops.
+const TAP_BACKLOG: u32 = 4;
 
 /// Where X-Plane was found.
 #[derive(Debug, Clone)]
@@ -91,11 +100,19 @@ fn parse_beacon(pkt: &[u8]) -> Option<i32> {
     Some(version)
 }
 
+/// A request for the WS thread.
+enum Out {
+    /// A ready-to-send JSON message.
+    Msg(String),
+    /// A momentary command tap, timed by the WS thread's scheduler.
+    Tap(i64),
+}
+
 /// A connected X-Plane session: REST resolution + a channel to the WS thread.
 pub struct Sim {
     rest_base: String,
     agent: ureq::Agent,
-    out: Sender<String>,
+    out: Sender<Out>,
     req: AtomicU64,
 }
 
@@ -115,7 +132,7 @@ impl Sim {
                 .map_err(|e| e.to_string())?;
         }
 
-        let (out_tx, out_rx) = mpsc::channel::<String>();
+        let (out_tx, out_rx) = mpsc::channel::<Out>();
         let (up_tx, up_rx) = mpsc::channel::<Update>();
         std::thread::spawn(move || ws_loop(socket, out_rx, up_tx));
 
@@ -171,12 +188,30 @@ impl Sim {
         }));
     }
 
-    /// Write a value to a dataref id.
-    pub fn set_dataref(&self, id: i64, value: f64) {
+    /// Stop live values for the given dataref ids (a page no longer shown).
+    pub fn unsubscribe(&self, ids: &[i64]) {
+        if ids.is_empty() {
+            return;
+        }
+        let datarefs: Vec<Json> = ids.iter().map(|id| json!({ "id": id })).collect();
+        self.send(json!({
+            "type": "dataref_unsubscribe_values",
+            "req_id": self.next_req(),
+            "params": { "datarefs": datarefs },
+        }));
+    }
+
+    /// Write a value to a dataref id — to one element when `index` is given
+    /// (an array dataref like `ignition_key[1]`).
+    pub fn set_dataref(&self, id: i64, index: Option<usize>, value: f64) {
+        let mut entry = json!({ "id": id, "value": value });
+        if let Some(i) = index {
+            entry["index"] = json!(i);
+        }
         self.send(json!({
             "type": "dataref_set_values",
             "req_id": self.next_req(),
-            "params": { "datarefs": [ { "id": id, "value": value } ] },
+            "params": { "datarefs": [entry] },
         }));
     }
 
@@ -202,33 +237,63 @@ impl Sim {
 
     /// Fire a command as a momentary tap. X-Plane samples command state once per
     /// frame, so a press that goes active and inactive within a single frame is
-    /// missed about half the time (measured against the live sim). Hold it
-    /// active for `TAP_HOLD` — several frames — then release, so every tap
-    /// registers while still clearing well before any humanly possible repeat
-    /// press. The release is sent from a short-lived thread rather than relying
-    /// on X-Plane's own auto-release, so a dropped `duration` can't leave the
-    /// command stuck active.
+    /// missed about half the time (measured against the live sim). The WS
+    /// thread holds it active for `TAP_HOLD` — several frames — then releases
+    /// it explicitly (not via X-Plane's `duration`, so a dropped field can't
+    /// leave it stuck). Repeat taps of one command queue behind a `TAP_GAP`
+    /// release, so each encoder detent registers instead of merging into one
+    /// long hold.
     pub fn run_command(&self, id: i64) {
-        self.send(json!({
-            "type": "command_set_is_active",
-            "req_id": self.next_req(),
-            "params": { "commands": [ { "id": id, "is_active": true } ] },
-        }));
-        let release = json!({
-            "type": "command_set_is_active",
-            "req_id": self.next_req(),
-            "params": { "commands": [ { "id": id, "is_active": false } ] },
-        })
-        .to_string();
-        let out = self.out.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(TAP_HOLD);
-            let _ = out.send(release);
-        });
+        let _ = self.out.send(Out::Tap(id));
     }
 
     fn send(&self, msg: Json) {
-        let _ = self.out.send(msg.to_string());
+        let _ = self.out.send(Out::Msg(msg.to_string()));
+    }
+}
+
+/// Where one command is in its tap cycle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TapPhase {
+    Idle,
+    /// Active; release at this instant.
+    Held(Instant),
+    /// Released; the next queued tap may begin at this instant.
+    Gap(Instant),
+}
+
+/// Per-command tap scheduler, driven by the WS thread: serializes taps of
+/// the same command into distinct active/inactive cycles.
+#[derive(Default)]
+struct Taps {
+    cmds: HashMap<i64, (TapPhase, u32)>,
+}
+
+impl Taps {
+    fn tap(&mut self, id: i64) {
+        let (_, queued) = self.cmds.entry(id).or_insert((TapPhase::Idle, 0));
+        *queued = (*queued + 1).min(TAP_BACKLOG);
+    }
+
+    /// Advance every command to `now`; returns the `(id, is_active)` edges to send.
+    fn due(&mut self, now: Instant) -> Vec<(i64, bool)> {
+        let mut edges = Vec::new();
+        for (&id, (phase, queued)) in self.cmds.iter_mut() {
+            if matches!(*phase, TapPhase::Held(t) if now >= t) {
+                edges.push((id, false));
+                *phase = TapPhase::Gap(now + TAP_GAP);
+            }
+            if matches!(*phase, TapPhase::Gap(t) if now >= t) {
+                *phase = TapPhase::Idle;
+            }
+            if *phase == TapPhase::Idle && *queued > 0 {
+                *queued -= 1;
+                edges.push((id, true));
+                *phase = TapPhase::Held(now + TAP_HOLD);
+            }
+        }
+        self.cmds.retain(|_, (phase, queued)| *phase != TapPhase::Idle || *queued > 0);
+        edges
     }
 }
 
@@ -254,20 +319,34 @@ fn detect_version(agent: &ureq::Agent, host: &str, port: u16) -> String {
 /// The WebSocket thread: drain outgoing requests, then read inbound updates.
 fn ws_loop(
     mut socket: tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>,
-    out_rx: Receiver<String>,
+    out_rx: Receiver<Out>,
     up_tx: Sender<Update>,
 ) {
+    let mut taps = Taps::default();
+    let mut req: u64 = 1 << 32; // own req_id range, clear of the Sim handle's
     loop {
         // Flush any pending outgoing requests first (bounded latency = read timeout).
         loop {
             match out_rx.try_recv() {
-                Ok(text) => {
+                Ok(Out::Msg(text)) => {
                     if socket.send(Message::Text(text)).is_err() {
                         return;
                     }
                 }
+                Ok(Out::Tap(id)) => taps.tap(id),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return,
+            }
+        }
+        for (id, active) in taps.due(Instant::now()) {
+            req += 1;
+            let msg = json!({
+                "type": "command_set_is_active",
+                "req_id": req,
+                "params": { "commands": [ { "id": id, "is_active": active } ] },
+            });
+            if socket.send(Message::Text(msg.to_string())).is_err() {
+                return;
             }
         }
 
@@ -440,6 +519,34 @@ mod tests {
         assert_eq!(&bytes[..end], b"C172");
         assert_eq!(base64_decode("aGk="), Some(b"hi".to_vec()));
         assert_eq!(base64_decode("not base64!"), None);
+    }
+
+    /// Repeat taps of one command become distinct active/inactive cycles (a
+    /// fast knob spin must not merge into one long hold); the backlog is capped.
+    #[test]
+    fn taps_serialize_per_command() {
+        let mut taps = Taps::default();
+        let t0 = Instant::now();
+        taps.tap(1);
+        taps.tap(1);
+        taps.tap(2);
+        let mut edges = taps.due(t0);
+        edges.sort();
+        assert_eq!(edges, vec![(1, true), (2, true)]); // one each; 1's second waits
+        assert!(taps.due(t0 + TAP_HOLD / 2).is_empty());
+        let mut edges = taps.due(t0 + TAP_HOLD);
+        edges.sort();
+        assert_eq!(edges, vec![(1, false), (2, false)]);
+        let t1 = t0 + TAP_HOLD + TAP_GAP;
+        assert_eq!(taps.due(t1), vec![(1, true)]); // second tap after the gap
+        assert_eq!(taps.due(t1 + TAP_HOLD), vec![(1, false)]);
+        assert!(taps.due(t1 + TAP_HOLD + TAP_GAP).is_empty());
+        assert!(taps.cmds.is_empty());
+
+        for _ in 0..10 {
+            taps.tap(3);
+        }
+        assert_eq!(taps.cmds[&3].1, TAP_BACKLOG);
     }
 
     #[test]
