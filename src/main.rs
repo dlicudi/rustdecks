@@ -15,6 +15,9 @@ use rustdecks::{app, render, sim};
 const DEFAULT_PROFILE: &str = "examples/cirrus-sr22.yaml";
 /// Directory scanned for profiles by aircraft autodetect.
 const PROFILE_DIR: &str = "examples";
+/// How long autodetect waits for a sim that is beaconing (so running) but
+/// can't name its aircraft yet — X-Plane still starting or loading one.
+const AUTODETECT_WAIT: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
     let arg = match std::env::args().nth(1) {
@@ -91,15 +94,31 @@ fn load_profile(path: &str) -> Result<Profile, ExitCode> {
 
 /// Pick the profile for a no-args launch: discover the sim, ask which
 /// aircraft is loaded, and take the first profile in `examples/` declaring
-/// that ICAO. Sim absent or nothing matching -> the default profile.
+/// that ICAO. A beaconing sim gets `AUTODETECT_WAIT` to answer, so a launch
+/// during X-Plane's startup doesn't fall back. Sim absent or nothing
+/// matching -> the default profile.
 fn autodetect_profile() -> String {
-    let host = match sim::discover(Duration::from_secs(2)) {
-        Some(a) => a.host,
-        None => "127.0.0.1".to_string(),
+    let (host, beaconing) = match sim::discover(Duration::from_secs(2)) {
+        Some(a) => (a.host, true),
+        None => ("127.0.0.1".to_string(), false),
     };
-    let Some(icao) = sim::loaded_aircraft(&host, 8086) else {
-        eprintln!("autodetect: no sim answered; using {DEFAULT_PROFILE}");
-        return DEFAULT_PROFILE.to_string();
+    let started = Instant::now();
+    let mut waiting = false;
+    let icao = loop {
+        match sim::loaded_aircraft(&host, 8086) {
+            Some(icao) if !icao.is_empty() => break icao,
+            _ if beaconing && started.elapsed() < AUTODETECT_WAIT => {
+                if !waiting {
+                    eprintln!("autodetect: sim found, waiting for it to load an aircraft…");
+                    waiting = true;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            _ => {
+                eprintln!("autodetect: no sim answered; using {DEFAULT_PROFILE}");
+                return DEFAULT_PROFILE.to_string();
+            }
+        }
     };
     let mut paths: Vec<_> = std::fs::read_dir(PROFILE_DIR)
         .map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect())
