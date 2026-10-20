@@ -31,7 +31,7 @@ consult these (local clones):
   active), tap = swap, knob push or side cell = coarse/fine toggle, amber
   underline marks the tuned digit group. Don't resurrect per-radio mimic
   pages; the old ones linger in the SR22/SF50 yamls only until flight-tested.
-- `~/GitHub/x-copilot` — the author's voice-commanded X-Plane copilot (Rust),
+- `~/GitHub/xvoicelayer` — the author's voice-commanded X-Plane copilot (Rust),
   the other half of a two-way dataref/command exchange. Its `src/datarefs.rs`,
   tool layer (`src/tools/`), and per-airframe profiles (`profiles/*.yaml`)
   carry dataref/command names proven in flight: AP knob commands and status
