@@ -102,7 +102,7 @@ pages:
                    bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
                            { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> lb
       5: { draw: { text: N1, value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
-      6: { draw: { text: ITT, value: "sim/cockpit2/engine/indicators/ITT_deg_C[0]", format: "{:.0}°", accent: orange } }
+      6: { draw: { text: ITT, value: "sim/cockpit2/engine/indicators/ITT_deg_cel[0]", format: "{:.0}°", accent: orange } }
       7: { draw: { text: AMP, value: "sim/cockpit2/electrical/battery_amps[0]", format: "{:.1} A", accent: deepskyblue } }
       8: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}°", accent: green } }
       9:  { draw: { text: "OIL P", value: sim/cockpit/warnings/annunciators/oil_pressure, lit_color: red } }
@@ -413,7 +413,7 @@ pages:
     keys:
       0: { draw: { text: N1, value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
       1: { draw: { text: N2, value: "sim/cockpit2/engine/indicators/N2_percent[0]", format: "{:.1}%", accent: orange } }
-      2: { draw: { text: ITT, value: "sim/cockpit2/engine/indicators/ITT_deg_C[0]", format: "{:.0}°", accent: orange } }
+      2: { draw: { text: ITT, value: "sim/cockpit2/engine/indicators/ITT_deg_cel[0]", format: "{:.0}°", accent: orange } }
       3: { draw: { text: "OIL P", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[0]", format: "{:.0}", accent: orange } }
       4: { draw: { text: "OIL T", value: "sim/cockpit2/engine/indicators/oil_temperature_deg_C[0]", format: "{:.0}°", accent: orange } }
       5: { draw: { text: "FF PPH", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]", scale: 7936.6, format: "{:.0}", accent: deepskyblue } }

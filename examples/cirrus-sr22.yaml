@@ -437,7 +437,7 @@ pages:
       2: { draw: { text: "OIL T", value: sim/cockpit2/transmissions/indicators/oil_temperature, format: "{:.0}" } }
       3: { draw: { text: "OIL P", value: sim/cockpit2/transmissions/indicators/oil_pressure, format: "{:.0}" } }
       4: { draw: { text: FF, value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]", scale: 1188.78, format: "{:.1}" } }   # kg/s -> US gal/hr
-      5: { draw: { text: CHT, value: "sim/cockpit2/engine/indicators/CHT_deg_C[0]", format: "{:.0}" } }
+      5: { draw: { text: CHT, value: "sim/cockpit2/engine/indicators/CHT_deg_cel[0]", format: "{:.0}" } }
       6: { draw: { text: BATT, value: "sim/cockpit2/electrical/battery_amps[0]", format: "{:.1}" } }
       7: { draw: { text: EGT, value: "sim/cockpit2/engine/indicators/EGT_deg_cel[0]", format: "{:.0}" } }
       8: { draw: { text: "FUEL GAL", scale: 0.3676, format: "{:.1}", max: 46, low: 9,

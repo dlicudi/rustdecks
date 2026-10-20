@@ -95,7 +95,7 @@ pages:
   #   - key 5 WIND: source draws a head/cross-wind vector from a multi-dataref trig
   #     formula the subset can't express, so it shows raw wind speed (kts) instead.
   #   - key 6 FLAPS: a `sweep` switch in the source; rustdecks binds only the "on"
-  #     command (flaps_down), no toggle back up. Shows flap_ratio %.
+  #     command (flaps_down), no toggle back up. Shows flap handle %.
   #   - keys 9/10: source stacks two warning lamps per key; each keeps its primary
   #     lamp as an annunciator (the 0/1 warning dataref lights at >= 0.5).
   # Accents group the keys by system, matching the SR22 pfi — green flight,
@@ -111,7 +111,7 @@ pages:
                    bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
                            { value: "sim/cockpit2/fuel/fuel_quantity[1]", tag: R } ] } }   # kg -> US gal (/2.72)
       5: { draw: { text: WIND, value: sim/cockpit2/gauges/indicators/wind_speed_kts, format: "{:.0} kt", accent: green } }   # source draws a wind vector (multi-dataref trig); proxy: wind speed
-      6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_ratio, scale: 100.0, format: "{:.0}%", accent: green }, press: { command: sim/flight_controls/flaps_down } }
+      6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_handle_request_ratio, scale: 100.0, format: "{:.0}%", accent: green }, press: { command: sim/flight_controls/flaps_down } }
       7: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}°", accent: green } }
       8: { draw: { text: RPM, value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}", accent: orange } }
       9:  { draw: { text: "OIL P", value: sim/cockpit/warnings/annunciators/oil_pressure, lit_color: red } }
@@ -190,7 +190,7 @@ pages:
   # the source's seven-seg readouts (scale 100). BRAKES keeps its command and shows
   # parking_brake_ratio as a red annunciator (lit >= 0.5). FLAP RATIO is the source's
   # model-B annunciator (its DISAGREE part tests an equality the subset can't do), so
-  # it shows the raw flap_ratio. Throttle/mixture are also tuned by the inherited FCU
+  # it shows the raw flap_handle_request_ratio. Throttle/mixture are also tuned by the inherited FCU
   # encoders (e0 THR, e5 MIX), the same commands as the source pedestal encoders.
   pedestal:
     keys:
@@ -198,7 +198,7 @@ pages:
       2: { draw: { text: BRAKES, value: sim/cockpit2/controls/parking_brake_ratio, lit_color: red }, press: { command: sim/flight_controls/brakes_toggle_max } }
       3: { draw: { text: "FLAPS UP" }, press: { command: sim/flight_controls/flaps_up } }
       4: { draw: { text: MIXTURE, value: "sim/flightmodel/engine/ENGN_mixt[0]", scale: 100.0, format: "{:.0}%" } }
-      7: { draw: { text: "FLAP RATIO", value: sim/cockpit2/controls/flap_ratio, format: "{:.2}" } }
+      7: { draw: { text: "FLAP RATIO", value: sim/cockpit2/controls/flap_handle_request_ratio, format: "{:.2}" } }
       11: { draw: { text: "FLAPS DN" }, press: { command: sim/flight_controls/flaps_down } }
 
   # Radio (Cessna 172 SP). Faithful port of radio.yaml + encoders/encoders_radio.yaml.
