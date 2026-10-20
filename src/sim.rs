@@ -10,6 +10,7 @@ use std::io::ErrorKind;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
@@ -113,7 +114,10 @@ pub struct Sim {
     rest_base: String,
     agent: ureq::Agent,
     out: Sender<Out>,
-    req: AtomicU64,
+    /// `req_id` counter, shared with the WS thread's taps. Keep ids small:
+    /// taps numbered from 2^32 crashed X-Plane 12.4 on every press (a 32-bit
+    /// parse, presumably), so one counter rather than disjoint high ranges.
+    req: Arc<AtomicU64>,
 }
 
 impl Sim {
@@ -134,14 +138,16 @@ impl Sim {
 
         let (out_tx, out_rx) = mpsc::channel::<Out>();
         let (up_tx, up_rx) = mpsc::channel::<Update>();
-        std::thread::spawn(move || ws_loop(socket, out_rx, up_tx));
+        let req = Arc::new(AtomicU64::new(1));
+        let ws_req = req.clone();
+        std::thread::spawn(move || ws_loop(socket, out_rx, up_tx, ws_req));
 
         Ok((
             Sim {
                 rest_base,
                 agent,
                 out: out_tx,
-                req: AtomicU64::new(1),
+                req,
             },
             up_rx,
         ))
@@ -321,9 +327,9 @@ fn ws_loop(
     mut socket: tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>,
     out_rx: Receiver<Out>,
     up_tx: Sender<Update>,
+    req: Arc<AtomicU64>,
 ) {
     let mut taps = Taps::default();
-    let mut req: u64 = 1 << 32; // own req_id range, clear of the Sim handle's
     loop {
         // Flush any pending outgoing requests first (bounded latency = read timeout).
         loop {
@@ -339,10 +345,9 @@ fn ws_loop(
             }
         }
         for (id, active) in taps.due(Instant::now()) {
-            req += 1;
             let msg = json!({
                 "type": "command_set_is_active",
-                "req_id": req,
+                "req_id": req.fetch_add(1, Ordering::Relaxed),
                 "params": { "commands": [ { "id": id, "is_active": active } ] },
             });
             if socket.send(Message::Text(msg.to_string())).is_err() {
