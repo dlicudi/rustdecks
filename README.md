@@ -178,6 +178,13 @@ cargo check-profile examples/beechcraft-baron-58.yaml
 cargo rd examples/beechcraft-baron-58.yaml
 ```
 
+The Aerobask Robin DR401 CDI 155 profile
+([`examples/robin-dr401.yaml`](examples/robin-dr401.yaml)) declares `DR40`. Its
+FADEC diesel has one power lever, so the sixth knob is CRS rather than MIX. To
+start: ENG MSTR on, wait for PREHEAT to go out, then hold START (from OFF the
+first touch only turns the key to ON). Names resolved against a live X-Plane
+12.4 session; flight testing remains.
+
 Code is MIT (see [LICENSE](LICENSE)); upstream MIT copyright notices for the
 ported protocol and SR22 profile are preserved in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Bundled fonts, each under the
