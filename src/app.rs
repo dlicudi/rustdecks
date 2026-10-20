@@ -31,6 +31,13 @@ const COARSE_MARK: &str = " \u{bb}";
 /// A tuning-field selection clears after this much inactivity, so a field
 /// highlighted and forgotten doesn't surprise the next knob turn.
 const SELECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// While some of the page's datarefs don't resolve (X-Plane still loading
+/// the aircraft), lookups are retried this often.
+const RESOLVE_RETRY: Duration = Duration::from_secs(2);
+/// REST time one resolve pass may spend before leaving the rest for the next
+/// retry: a still-loading sim can hang each lookup up to its timeout, and the
+/// pass runs on the main loop.
+const RESOLVE_BUDGET: Duration = Duration::from_millis(300);
 
 enum AppEvent {
     Input(Event),
@@ -129,6 +136,7 @@ fn run_inner(
             Ok(ev) => app.apply(ev),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 app.clear_stale_selection();
+                app.retry_unresolved();
                 app.redraw_changed();
                 app.publish();
                 continue;
@@ -140,7 +148,10 @@ fn run_inner(
         }
         match app.pending_page.take() {
             Some(page) => app.load_page(&page),
-            None => app.redraw_changed(),
+            None => {
+                app.retry_unresolved();
+                app.redraw_changed();
+            }
         }
         app.update_rate();
         app.publish();
@@ -264,6 +275,9 @@ struct App {
     cmd_ids: HashMap<String, i64>,
     /// Dataref ids with a live subscription this session (the current page's).
     subscribed: Vec<i64>,
+    /// When the last resolve pass left some of the page's datarefs
+    /// unresolved (None = all resolved); drives `retry_unresolved`.
+    unresolved_at: Option<Instant>,
     current_page: String,
     pending_page: Option<String>,
     /// Current page's encoders/leds, profile defaults merged with page overrides.
@@ -334,6 +348,7 @@ impl App {
             dr_ids: HashMap::new(),
             cmd_ids: HashMap::new(),
             subscribed: Vec::new(),
+            unresolved_at: None,
             current_page: String::new(),
             pending_page: None,
             eff_encoders: Default::default(),
@@ -711,27 +726,7 @@ impl App {
         self.eff_encoders = merge(&self.profile.encoders, &page.encoders, 'e');
         self.eff_leds = merge(&self.profile.leds, &page.leds, 'b');
 
-        // Resolve every dataref the page displays; subscribe the newcomers
-        // and drop the ones only the previous page showed, so hidden pages
-        // stop streaming. Shared refs keep their subscription and value.
-        let refs = self.page_value_refs();
-        let mut ids = Vec::new();
-        for r in refs {
-            let (n, _) = sim::split_ref(&r);
-            if let Some(id) = self.dataref_id(n) {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-        }
-        if let Some(s) = self.sim.as_ref() {
-            let gone: Vec<i64> = self.subscribed.iter().filter(|id| !ids.contains(id)).copied().collect();
-            let new: Vec<i64> = ids.iter().filter(|id| !self.subscribed.contains(id)).copied().collect();
-            s.unsubscribe(&gone);
-            s.subscribe(&new);
-            self.values.retain(|id, _| ids.contains(id));
-            self.subscribed = ids;
-        }
+        self.sync_subscriptions();
 
         // Static LED colors.
         for b in 0..8u8 {
@@ -742,6 +737,49 @@ impl App {
 
         // Full redraw (the caches were just cleared).
         self.redraw_changed();
+    }
+
+    /// Resolve every dataref the page displays; subscribe the newcomers and
+    /// drop the ones only the previous page showed, so hidden pages stop
+    /// streaming. Shared refs keep their subscription and value. Names that
+    /// don't resolve yet (X-Plane still loading) mark the page for
+    /// `retry_unresolved`.
+    fn sync_subscriptions(&mut self) {
+        let started = Instant::now();
+        let mut ids = Vec::new();
+        let mut unresolved = false;
+        for r in self.page_value_refs() {
+            let (n, _) = sim::split_ref(&r);
+            // Past the budget, only cached ids — every displayed ref must
+            // still reach `ids`, or a shared one would be unsubscribed.
+            let id = if started.elapsed() < RESOLVE_BUDGET {
+                self.dataref_id(n)
+            } else {
+                self.dr_ids.get(n).copied()
+            };
+            match id {
+                Some(id) if !ids.contains(&id) => ids.push(id),
+                Some(_) => {}
+                None => unresolved = true,
+            }
+        }
+        self.unresolved_at = unresolved.then(Instant::now);
+        if let Some(s) = self.sim.as_ref() {
+            let gone: Vec<i64> = self.subscribed.iter().filter(|id| !ids.contains(id)).copied().collect();
+            let new: Vec<i64> = ids.iter().filter(|id| !self.subscribed.contains(id)).copied().collect();
+            s.unsubscribe(&gone);
+            s.subscribe(&new);
+            self.values.retain(|id, _| ids.contains(id));
+            self.subscribed = ids;
+        }
+    }
+
+    /// Retry the page's unresolved datarefs every `RESOLVE_RETRY`, so values
+    /// appear once X-Plane finishes loading — without needing a page switch.
+    fn retry_unresolved(&mut self) {
+        if self.sim.is_some() && self.unresolved_at.is_some_and(|t| t.elapsed() >= RESOLVE_RETRY) {
+            self.sync_subscriptions();
+        }
     }
 
     /// Recompute every surface, write only those that changed, then refresh
@@ -1469,6 +1507,77 @@ pages:
         assert_eq!(app.key_hold[0].as_deref(), Some("sim/starters/engage_starter_1"));
         app.handle_input(Event::Key { index: 0, pressed: false });
         assert_eq!(app.key_hold[0], None);
+    }
+
+    /// Connected while X-Plane is still loading: the page's dataref doesn't
+    /// resolve yet. Once it does, the retry picks it up and subscribes —
+    /// no page switch needed.
+    #[test]
+    fn unresolved_refs_retry_until_loaded() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        // A fake X-Plane: REST and WebSocket on one port, told apart by peeking
+        // for the upgrade header. Datarefs are "not found" until `loaded`.
+        let loaded = Arc::new(AtomicBool::new(false));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        {
+            let loaded = loaded.clone();
+            thread::spawn(move || {
+                let mut sockets = Vec::new(); // keep WS sessions open
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut buf = [0u8; 2048];
+                    let n = stream.peek(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    if req.contains("Upgrade: websocket") {
+                        if let Ok(ws) = tungstenite::accept(stream) {
+                            sockets.push(ws);
+                        }
+                        continue;
+                    }
+                    let _ = stream.read(&mut buf);
+                    let body = if req.starts_with("GET /api/capabilities") {
+                        r#"{"api":{"versions":["v2"]}}"#
+                    } else if req.contains("sim/spd") && loaded.load(Ordering::SeqCst) {
+                        r#"{"data":[{"id":7,"is_writable":false}]}"#
+                    } else {
+                        r#"{"data":[]}"#
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+        }
+
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: SPD, value: sim/spd } }\n";
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let renderer = Renderer::new().unwrap();
+        let mut app =
+            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        let (sim, updates) = Sim::connect("127.0.0.1", port).unwrap();
+        app.sim_up(sim, updates, "127.0.0.1".into());
+        app.load_page("main");
+        assert!(app.unresolved_at.is_some(), "still loading: unresolved");
+        assert!(app.subscribed.is_empty());
+
+        // Too soon: no retry yet, even once loaded.
+        loaded.store(true, Ordering::SeqCst);
+        app.retry_unresolved();
+        assert!(app.subscribed.is_empty());
+
+        // Retry interval elapsed: resolved and subscribed.
+        app.unresolved_at = Some(Instant::now() - RESOLVE_RETRY);
+        app.retry_unresolved();
+        assert_eq!(app.subscribed, vec![7]);
+        assert!(app.unresolved_at.is_none());
     }
 
     /// An unplugged deck never sends its releases: resetting input state
