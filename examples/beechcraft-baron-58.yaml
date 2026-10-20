@@ -1,0 +1,362 @@
+# Beechcraft Baron 58 (Laminar, X-Plane 12) — Loupedeck Live.
+# Port of cockpitdecks-configs/decks/beechcraft-baron-58, with the shared
+# rustdecks layout. B58-specific bindings cross-checked with xvoicelayer's
+# profiles/beechcraft_baron_58.yaml. Requires no optional copilot plugin.
+# One numeric reading per tile; compromises are documented on each page.
+# Flight-test AP modes and aircraft bindings before relying on this profile.
+# b0 index, b1 PFI, b2 switches, b3 AP, b4 radios, b5 engine, b6 GPS, b7 XPDR.
+device: loupedeck-live
+aircraft: BE58
+brightness: 0.7
+sim: { host: auto, port: 8086 }
+home: pfi
+
+# Common FCU knobs. THR/MIX command both engines; readout is the left engine.
+# ALT corrects the source's rotated press/cw/ccw bindings to the shared layout.
+encoders:
+  e0:
+    draw: { text: THR, value: "sim/flightmodel/engine/ENGN_thro[0]", scale: 100.0, format: "{:.0}%" }
+    turn_cw: { command: sim/engines/throttle_up }
+    turn_ccw: { command: sim/engines/throttle_down }
+    press: { command: sim/engines/throttle_full }
+  e1:
+    draw: { text: HDG, value: sim/cockpit/autopilot/heading_mag, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/heading_up }
+    turn_ccw: { command: sim/autopilot/heading_down }
+    press: { command: sim/autopilot/heading_sync }
+  e2:
+    draw: { text: QNH, value: sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot, format: "{:.2}" }
+    turn_cw: { command: sim/instruments/barometer_up }
+    turn_ccw: { command: sim/instruments/barometer_down }
+    press: { command: sim/instruments/barometer_std }
+  e3:
+    draw: { text: ALT, value: sim/cockpit2/autopilot/altitude_dial_ft, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/altitude_up }
+    turn_ccw: { command: sim/autopilot/altitude_down }
+    press: { command: sim/autopilot/altitude_sync }
+  e4:
+    draw: { text: VS, value: sim/cockpit/autopilot/vertical_velocity, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/vertical_speed_up }
+    turn_ccw: { command: sim/autopilot/vertical_speed_down }
+    press: { command: sim/autopilot/vertical_speed_sync }
+  e5:
+    draw: { text: MIX, value: "sim/flightmodel/engine/ENGN_mixt[0]", scale: 100.0, format: "{:.0}%" }
+    turn_cw: { command: sim/engines/mixture_up }
+    turn_ccw: { command: sim/engines/mixture_down }
+    press: { command: sim/engines/mixture_max }
+
+leds:
+  b0: {color: "orange", press: {page: "index"}}
+  b1: {color: "green", press: {page: "pfi"}}
+  b2: {color: "blue", press: {page: "switches_master"}}
+  b3: {color: "red", press: {page: "ap"}}
+  b4: {color: "yellow", press: {page: "radios"}}
+  b5: {color: "green", press: {page: "engine"}}
+  b6: {color: "red", press: {page: "g530"}}
+  b7: {color: "orange", press: {page: "transponder"}}
+
+pages:
+  index:
+    keys:
+      0: {draw: {text: "PFI", accent: "green", icon: "pfi"}, press: {page: "pfi"}}
+      1: {draw: {text: "SW", accent: "blue", icon: "switches"}, press: {page: "switches_master"}}
+      2: {draw: {text: "AP", accent: "red", icon: "autopilot"}, press: {page: "ap"}}
+      3: {draw: {text: "COM", accent: "yellow", icon: "radio"}, press: {page: "radios"}}
+      4: {draw: {text: "ENG", accent: "green", icon: "engine"}, press: {page: "engine"}}
+      5: {draw: {text: "GPS", accent: "red", icon: "gcu"}, press: {page: "g530"}}
+      6: {draw: {text: "XPDR", accent: "orange", icon: "transponder"}, press: {page: "transponder"}}
+      7: {draw: {text: "PEDAL", accent: "gray", icon: "f037"}, press: {page: "pedestal"}}
+      8: {draw: {text: "WX", accent: "red", icon: "weather"}, press: {page: "weather"}}
+
+  # PFI follows the shared flight-instrument placement. Source multi-value
+  # engine widgets move to the engine pages; both fuel tanks and RPMs remain.
+  # Fuel kg -> US gal uses avgas 2.72 kg/gal, correcting the source litre factor.
+  # ALT drops AGL; stacked warnings retain oil/fuel pressure only. The string
+  # waypoint ID uses numeric distance; computed endurance is omitted.
+  # FLAPS advances one detent; pedestal provides explicit up/down commands.
+  pfi:
+    keys:
+      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0} kt", dash_below: 20, accent: green } }   # PFD tape floor: dashes at rest, real IAS in flight
+      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/compass_heading_deg_mag, format: "{:.0}°", accent: green } }
+      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0} ft", accent: green } }
+      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}", accent: green } }
+      4: {draw: {text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", format: "{:.1} gal", scale: 0.367647, accent: "deepskyblue"}}
+      5: {draw: {text: "FUEL R", value: "sim/cockpit2/fuel/fuel_quantity[1]", format: "{:.1} gal", scale: 0.367647, accent: "deepskyblue"}}
+      6: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_handle_request_ratio, scale: 100.0, format: "{:.0}%", accent: green }, press: { command: sim/flight_controls/flaps_down } }
+      7: {draw: {text: "RPM R", value: "sim/cockpit2/engine/indicators/prop_speed_rpm[1]", format: "{:.0}", accent: "orange"}}
+      8: { draw: { text: "RPM L", value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0}", accent: orange } }
+      9:  { draw: { text: "OIL P", value: sim/cockpit/warnings/annunciators/oil_pressure, lit_color: red } }
+      10: { draw: { text: FUEL, value: sim/cockpit/warnings/annunciators/fuel_pressure, lit_color: orange } }
+      11: { draw: { text: "WPT DIS", value: sim/cockpit2/radios/indicators/gps_dme_distance_nm, format: "{:.1} nm", accent: "#d040d0" } }
+
+  # AP source equality lamps cannot distinguish armed from active; NAV stays
+  # plain, VS/FLC use dedicated status proxies. NAVGPS has no textual state.
+  ap:
+    keys:
+      0: { draw: { text: AP, value: sim/cockpit2/autopilot/servos_on, lit_color: green }, press: { command: sim/autopilot/servos_toggle } }
+      1: { draw: { text: FD, value: sim/cockpit2/autopilot/flight_director_mode, lit_color: cyan }, press: { command: sim/autopilot/fdir_toggle } }
+      2: { draw: { text: HDG, value: sim/cockpit2/autopilot/heading_status, lit_color: green }, press: { command: sim/autopilot/heading } }
+      3: { draw: { text: ALT, value: sim/cockpit2/autopilot/altitude_hold_status, lit_color: green }, press: { command: sim/autopilot/altitude_hold } }
+      4: { draw: { text: NAV }, press: { command: sim/autopilot/gpss } }
+      5: { draw: { text: VNAV, value: sim/cockpit2/autopilot/vnav_armed, lit_color: cyan }, press: { command: sim/autopilot/vnav } }
+      6: { draw: { text: APR, value: sim/cockpit2/autopilot/approach_status, lit_color: green }, press: { command: sim/autopilot/approach } }
+      7: { draw: { text: "REV/BC", value: sim/cockpit2/autopilot/backcourse_status, lit_color: green }, press: { command: sim/autopilot/back_course } }
+      8: { draw: { text: VS, value: sim/cockpit2/autopilot/vvi_status, lit_color: green }, press: { command: sim/autopilot/vertical_speed } }
+      9: { draw: { text: GPS }, press: { page: g530 } }
+      10: { draw: { text: FLC, value: sim/cockpit2/autopilot/speed_status, lit_color: cyan }, press: { command: sim/autopilot/level_change } }
+      11: { draw: { text: NAVGPS }, press: { command: sim/GPS/g430n1_cdi } }
+
+  # Source ON/OFF pairs become single ON lamps. Starters move to GROUND.
+  switches_master:
+    keys:
+      0: {draw: {text: "BAT", value: "sim/cockpit2/electrical/battery_on[0]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/electrical/battery_1_toggle"}}
+      1: {draw: {text: "ALT L", value: "sim/cockpit2/electrical/generator_on[0]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/electrical/generator_1_toggle"}}
+      2: {draw: {text: "ALT R", value: "sim/cockpit2/electrical/generator_on[1]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/electrical/generator_2_toggle"}}
+      3: {draw: {text: "AVIONICS", value: "sim/cockpit2/switches/avionics_power_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/systems/avionics_toggle"}}
+      4: {draw: {text: "PROP SYNC", value: "sim/cockpit/switches/prop_sync_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/systems/prop_sync_toggle"}}
+      5: {draw: {text: "PUMP L", value: "sim/cockpit/engine/fuel_pump_on[0]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/fuel/fuel_pump_1_tog"}}
+      6: {draw: {text: "PUMP R", value: "sim/cockpit/engine/fuel_pump_on[1]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/fuel/fuel_pump_2_tog"}}
+      7: {draw: {text: "PEDAL", accent: "gray"}, press: {page: "pedestal"}}
+      8: {draw: {text: "MASTER", accent: "blue"}}
+      9: {draw: {text: "LIGHTS", accent: "yellow"}, press: {page: "switches_lights"}}
+      10: {draw: {text: "ICE", accent: "cyan"}, press: {page: "switches_icing"}}
+      11: {draw: {text: "GROUND", accent: "orange"}, press: {page: "switches_ground"}}
+    leds:
+      b2: { color: white }
+
+  # Separate landing lights retained. Roof/ice inspection lights omitted to keep
+  # the common four switch-page tabs; flood uses the verified B58 command.
+  switches_lights:
+    keys:
+      0: {draw: {text: "NAV", value: "sim/cockpit2/switches/navigation_lights_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/lights/nav_lights_toggle"}}
+      1: {draw: {text: "STROBE", value: "sim/cockpit2/switches/strobe_lights_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/lights/strobe_lights_toggle"}}
+      2: {draw: {text: "LAND L", value: "sim/cockpit2/switches/landing_lights_switch[0]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/lights/landing_01_light_tog"}}
+      3: {draw: {text: "LAND R", value: "sim/cockpit2/switches/landing_lights_switch[1]", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/lights/landing_02_light_tog"}}
+      4: {draw: {text: "BCN", value: "sim/cockpit2/switches/beacon_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/lights/beacon_lights_toggle"}}
+      5: {draw: {text: "FLOOD", value: "laminar/b58/flood_light_toggle/switch_pos", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "laminar/b58/lighting/flood_light_switch"}}
+      6: {draw: {text: "TAXI", value: "sim/cockpit/electrical/taxi_light_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/lights/taxi_lights_toggle"}}
+      7: {draw: {text: "PANEL", value: "laminar/b58/panel_light_toggle/switch_pos", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "laminar/b58/lighting/panel_light_switch"}}
+      8: {draw: {text: "MASTER", accent: "blue"}, press: {page: "switches_master"}}
+      9: {draw: {text: "LIGHTS", accent: "yellow"}}
+      10: {draw: {text: "ICE", accent: "cyan"}, press: {page: "switches_icing"}}
+      11: {draw: {text: "GROUND", accent: "orange"}, press: {page: "switches_ground"}}
+    leds:
+      b2: { color: white }
+
+  # Boot equality lamps become plain AUTO/OFF buttons; hold BOOT MODE for
+  # manual boots. Its number is the raw mode (0 off, 1 auto, 2 manual).
+  switches_icing:
+    keys:
+      0: {draw: {text: "PITOT L", value: "sim/cockpit/switches/pitot_heat_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/ice/pitot_heat0_tog"}}
+      1: {draw: {text: "PITOT R", value: "sim/cockpit/switches/pitot_heat_on2", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/ice/pitot_heat1_tog"}}
+      2: {draw: {text: "STALL", value: "sim/cockpit2/ice/ice_AOA_heat_on", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/ice/AOA_heat0_tog"}}
+      3: {draw: {text: "PROP", value: "sim/cockpit/switches/anti_ice_prop_heat", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/ice/prop_heat_tog"}}
+      4: {draw: {text: "WSHLD", value: "sim/cockpit/switches/anti_ice_window_heat", format: "{:.0}", lit_color: "deepskyblue"}, press: {command: "sim/ice/window_heat_tog"}}
+      5: {draw: {text: "BOOT AUTO"}, press: {command: "sim/ice/wing_boot0_on"}}
+      6: {draw: {text: "BOOT OFF"}, press: {command: "sim/ice/wing_boot0_off"}}
+      7: {draw: {text: "BOOT MODE", value: "sim/cockpit/switches/anti_ice_surf_boot", format: "{:.0}"}, hold: {command: "sim/ice/wing_boot0_man"}}
+      8: {draw: {text: "MASTER", accent: "blue"}, press: {page: "switches_master"}}
+      9: {draw: {text: "LIGHTS", accent: "yellow"}, press: {page: "switches_lights"}}
+      10: {draw: {text: "ICE", accent: "cyan"}}
+      11: {draw: {text: "GROUND", accent: "orange"}, press: {page: "switches_ground"}}
+    leds:
+      b2: { color: white }
+
+  # START shows ignition index; hold to crank (verified starter namespace).
+  # MAGS tap = BOTH, long press = OFF. Fuel selector tap steps up, long press
+  # steps down; raw readback 0 = OFF, 1 = ON. No write to read-only selectors.
+  # BRK VALVE operates the parking valve (1 traps applied toe brakes); BRAKE %
+  # shows actual pressure. A valve lamp alone does not mean brakes are applied.
+  switches_ground:
+    keys:
+      0: {draw: {text: "START L", value: "sim/cockpit2/engine/actuators/ignition_key[0]", format: "{:.0}"}, hold: {command: "sim/starters/engage_starter_1"}}
+      1: {draw: {text: "START R", value: "sim/cockpit2/engine/actuators/ignition_key[1]", format: "{:.0}"}, hold: {command: "sim/starters/engage_starter_2"}}
+      2: {draw: {text: "SEL L", value: "laminar/b58/fuel_selector_L", format: "{:.0}"}, press: {command: "laminar/b58/fuel_selector_L_up"}, long_press: {command: "laminar/b58/fuel_selector_L_dwn"}}
+      3: {draw: {text: "SEL R", value: "laminar/b58/fuel_selector_R", format: "{:.0}"}, press: {command: "laminar/b58/fuel_selector_R_up"}, long_press: {command: "laminar/b58/fuel_selector_R_dwn"}}
+      4: {draw: {text: "BRK VALVE", value: "sim/cockpit2/controls/park_brake_valve", format: "{:.0}", lit_color: "red"}, press: {command: "sim/flight_controls/park_brake_valve_toggle"}}
+      5: {draw: {text: "BRAKE %", value: "sim/cockpit2/controls/parking_brake_ratio", format: "{:.0}%", scale: 100}}
+      6: {draw: {text: "MAGS L"}, press: {"set-dataref": "sim/cockpit2/engine/actuators/ignition_key[0]", value: 3}, long_press: {"set-dataref": "sim/cockpit2/engine/actuators/ignition_key[0]", value: 0}}
+      7: {draw: {text: "MAGS R"}, press: {"set-dataref": "sim/cockpit2/engine/actuators/ignition_key[1]", value: 3}, long_press: {"set-dataref": "sim/cockpit2/engine/actuators/ignition_key[1]", value: 0}}
+      8: {draw: {text: "MASTER", accent: "blue"}, press: {page: "switches_master"}}
+      9: {draw: {text: "LIGHTS", accent: "yellow"}, press: {page: "switches_lights"}}
+      10: {draw: {text: "ICE", accent: "cyan"}, press: {page: "switches_icing"}}
+      11: {draw: {text: "GROUND", accent: "orange"}}
+    leds:
+      b2: { color: white }
+
+  # Source paired readings split into adjacent L/R tiles over two pages.
+  # Fuel flow uses avgas 2.72 kg/US gal, consistent with quantity. Source
+  # computed total/endurance omitted (multi-dataref formulas unsupported).
+  engine:
+    keys:
+      0: {draw: {text: "MAP L", value: "sim/cockpit2/engine/indicators/MPR_in_hg[0]", format: "{:.1} inHg", scale: 1, accent: "orange"}}
+      1: {draw: {text: "MAP R", value: "sim/cockpit2/engine/indicators/MPR_in_hg[1]", format: "{:.1} inHg", scale: 1, accent: "orange"}}
+      2: {draw: {text: "RPM L", value: "sim/cockpit2/engine/indicators/prop_speed_rpm[0]", format: "{:.0} ", scale: 1, accent: "orange"}}
+      3: {draw: {text: "RPM R", value: "sim/cockpit2/engine/indicators/prop_speed_rpm[1]", format: "{:.0} ", scale: 1, accent: "orange"}}
+      4: {draw: {text: "FF L", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]", format: "{:.1} gph", scale: 1323.529412, accent: "orange"}}
+      5: {draw: {text: "FF R", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[1]", format: "{:.1} gph", scale: 1323.529412, accent: "orange"}}
+      6: {draw: {text: "OIL P L", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[0]", format: "{:.0} psi", scale: 1, accent: "orange"}}
+      7: {draw: {text: "OIL P R", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[1]", format: "{:.0} psi", scale: 1, accent: "orange"}}
+      8: {draw: {text: "ENGINE", accent: "green"}}
+      9: {draw: {text: "TEMPS", accent: "green"}, press: {page: "engine_temps"}}
+      10: {draw: {text: "PEDAL", accent: "green"}, press: {page: "pedestal"}}
+      11: {draw: {text: "GROUND", accent: "green"}, press: {page: "switches_ground"}}
+    leds:
+      b5: { color: white }
+
+  # Source paired readings split into adjacent L/R tiles over two pages.
+  # Fuel flow uses avgas 2.72 kg/US gal, consistent with quantity. Source
+  # computed total/endurance omitted (multi-dataref formulas unsupported).
+  engine_temps:
+    keys:
+      0: {draw: {text: "CHT L", value: "sim/cockpit2/engine/indicators/CHT_deg_cel[0]", format: "{:.0} C", scale: 1, accent: "orange"}}
+      1: {draw: {text: "CHT R", value: "sim/cockpit2/engine/indicators/CHT_deg_cel[1]", format: "{:.0} C", scale: 1, accent: "orange"}}
+      2: {draw: {text: "EGT L", value: "sim/cockpit2/engine/indicators/EGT_deg_cel[0]", format: "{:.0} C", scale: 1, accent: "orange"}}
+      3: {draw: {text: "EGT R", value: "sim/cockpit2/engine/indicators/EGT_deg_cel[1]", format: "{:.0} C", scale: 1, accent: "orange"}}
+      4: {draw: {text: "OIL T L", value: "sim/cockpit2/engine/indicators/oil_temperature_deg_C[0]", format: "{:.0} C", scale: 1, accent: "orange"}}
+      5: {draw: {text: "OIL T R", value: "sim/cockpit2/engine/indicators/oil_temperature_deg_C[1]", format: "{:.0} C", scale: 1, accent: "orange"}}
+      6: {draw: {text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", format: "{:.1} gal", scale: 0.367647, accent: "deepskyblue"}}
+      7: {draw: {text: "FUEL R", value: "sim/cockpit2/fuel/fuel_quantity[1]", format: "{:.1} gal", scale: 0.367647, accent: "deepskyblue"}}
+      8: {draw: {text: "ENGINE", accent: "green"}, press: {page: "engine"}}
+      9: {draw: {text: "TEMPS", accent: "green"}}
+      10: {draw: {text: "PEDAL", accent: "green"}, press: {page: "pedestal"}}
+      11: {draw: {text: "GROUND", accent: "green"}, press: {page: "switches_ground"}}
+    leds:
+      b5: { color: white }
+
+  # Shared radio layout: tap swaps; knob push/side cell toggles coarse/fine.
+  # Optional x-copilot PTT keys omitted; no plugin dependency.
+  radios:
+    keys:
+      0: { draw: { standby: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e0, press: { command: sim/radios/com1_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      3: { draw: { standby: sim/cockpit/radios/nav1_stdby_freq_hz, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e3, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { standby: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e1, press: { command: sim/radios/com2_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      7: { draw: { standby: sim/cockpit/radios/nav2_stdby_freq_hz, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e4, press: { command: sim/radios/nav2_standy_flip } }
+      10: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}", accent: orange }, press: { page: transponder } }
+      11: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+    leds:
+      b4: { color: white }
+    encoders:
+      e0:
+        draw: { text: COM1 }
+        turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com1_coarse_down_833 }
+      e1:
+        draw: { text: COM2 }
+        turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com2_coarse_down_833 }
+      e2:
+        draw: { text: "SQK 12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+        press: { command: sim/transponder/transponder_ident }
+      e3:
+        draw: { text: NAV1 }
+        turn_cw: { command: sim/radios/stby_nav1_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav1_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav1_coarse_down }
+      e4:
+        draw: { text: NAV2 }
+        turn_cw: { command: sim/radios/stby_nav2_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav2_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav2_coarse_down }
+      e5:
+        draw: { text: "SQK 34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+        press: { command: sim/transponder/transponder_ident }
+
+  # Squawk display is inert; modes remain plain buttons (equality unsupported).
+  # MODE displays raw mode index, IDENT is an annunciator; VFR preset is 7000.
+  transponder:
+    keys:
+      0: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}" } }
+      1: { draw: { text: "+100" }, press: { command: sim/transponder/transponder_hundreds_up } }
+      2: { draw: { text: "+10" }, press: { command: sim/transponder/transponder_tens_up } }
+      3: { draw: { text: "+1" }, press: { command: sim/transponder/transponder_ones_up } }
+      4: { draw: { text: ON }, press: { command: sim/transponder/transponder_on } }
+      5: { draw: { text: OFF }, press: { command: sim/transponder/transponder_off } }
+      6: { draw: { text: STBY }, press: { command: sim/transponder/transponder_standby } }
+      7: { draw: { text: ALT }, press: { command: sim/transponder/transponder_alt } }
+      8: { draw: { text: IDENT, value: sim/cockpit/radios/transponder_id, lit_color: yellow }, press: { command: sim/transponder/transponder_ident } }
+      9: { draw: { text: TEST }, press: { command: sim/transponder/transponder_test } }
+      10: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+      11: { draw: { text: MODE, value: sim/cockpit2/radios/actuators/transponder_mode, format: "{:.0}" } }
+    leds:
+      b7: { color: white }
+    encoders:
+      e0:
+        draw: { text: "12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+      e3:
+        draw: { text: "34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+
+  # Source page name retained; the stock unit uses g430n1 commands. CDI has
+  # no equality-based state label. Volume controls COM only (source C/V mode
+  # switch unsupported). Radio tiles move to radios; waypoint uses distance.
+  g530:
+    keys:
+      0: {draw: {text: "DIRECT"}, press: {command: "sim/GPS/g430n1_direct"}}
+      1: {draw: {text: "MENU"}, press: {command: "sim/GPS/g430n1_menu"}}
+      2: {draw: {text: "FPL"}, press: {command: "sim/GPS/g430n1_fpl"}}
+      3: {draw: {text: "PROC"}, press: {command: "sim/GPS/g430n1_proc"}}
+      4: {draw: {text: "CLR"}, press: {command: "sim/GPS/g430n1_clr"}}
+      5: {draw: {text: "ENT"}, press: {command: "sim/GPS/g430n1_ent"}}
+      6: {draw: {text: "CDI"}, press: {command: "sim/GPS/g430n1_cdi"}}
+      7: {draw: {text: "OBS"}, press: {command: "sim/GPS/g430n1_obs"}}
+      8: {draw: {text: "MSG"}, press: {command: "sim/GPS/g430n1_msg"}}
+      9: {draw: {text: "VNAV"}, press: {command: "sim/GPS/g430n1_vnav"}}
+      10: {draw: {text: "RADIOS", accent: "yellow"}, press: {page: "radios"}}
+      11: {draw: {text: "WPT DIS", value: "sim/cockpit2/radios/indicators/gps_dme_distance_nm", format: "{:.1} nm"}}
+    encoders:
+      e0: {draw: {text: "RANGE"}, turn_cw: {command: "sim/GPS/g430n1_zoom_out"}, turn_ccw: {command: "sim/GPS/g430n1_zoom_in"}}
+      e1: {draw: {text: "C/V OUT"}, turn_cw: {command: "sim/GPS/g430n1_coarse_up"}, turn_ccw: {command: "sim/GPS/g430n1_coarse_down"}, press: {command: "sim/GPS/g430n1_nav_com_tog"}}
+      e2: {draw: {text: "C/V IN"}, turn_cw: {command: "sim/GPS/g430n1_fine_up"}, turn_ccw: {command: "sim/GPS/g430n1_fine_down"}, press: {command: "sim/GPS/g430n1_nav_com_tog"}}
+      e3: {draw: {text: "COM VOL"}, turn_cw: {command: "sim/GPS/g430n1_cvol_up"}, turn_ccw: {command: "sim/GPS/g430n1_cvol_dn"}}
+      e4: {draw: {text: "GPS OUT"}, turn_cw: {command: "sim/GPS/g430n1_chapter_up"}, turn_ccw: {command: "sim/GPS/g430n1_chapter_dn"}, press: {command: "sim/GPS/g430n1_cursor"}}
+      e5: {draw: {text: "GPS IN"}, turn_cw: {command: "sim/GPS/g430n1_page_up"}, turn_ccw: {command: "sim/GPS/g430n1_page_dn"}, press: {command: "sim/GPS/g430n1_cursor"}}
+    leds:
+      b6: { color: white }
+
+  # Left knobs control engine 1, right knobs engine 2. Prop rad/s -> RPM.
+  # Source throttle push changed both engines to full: omitted from the
+  # individual-engine knobs. Parking controls live on GROUND.
+  pedestal:
+    keys:
+      0: {draw: {text: "FLAPS UP"}, press: {command: "sim/flight_controls/flaps_up"}}
+      1: {draw: {text: "FLAPS", value: "sim/cockpit2/controls/flap_handle_request_ratio", format: "{:.0}%", scale: 100}}
+      2: {draw: {text: "FLAPS DN"}, press: {command: "sim/flight_controls/flaps_down"}}
+      3: {draw: {text: "GROUND", accent: "orange"}, press: {page: "switches_ground"}}
+    encoders:
+      e0: {draw: {text: "THR L", value: "sim/cockpit2/engine/actuators/throttle_ratio[0]", scale: 100, format: "{:.0}%"}, turn_cw: {command: "sim/engines/throttle_up_1"}, turn_ccw: {command: "sim/engines/throttle_down_1"}}
+      e1: {draw: {text: "PROP L", value: "sim/cockpit2/engine/actuators/prop_rotation_speed_rad_sec[0]", scale: 9.549297, format: "{:.0}"}, turn_cw: {command: "sim/engines/prop_up_1"}, turn_ccw: {command: "sim/engines/prop_down_1"}}
+      e2: {draw: {text: "MIX L", value: "sim/flightmodel/engine/ENGN_mixt[0]", scale: 100, format: "{:.0}%"}, turn_cw: {command: "sim/engines/mixture_up_1"}, turn_ccw: {command: "sim/engines/mixture_down_1"}}
+      e3: {draw: {text: "THR R", value: "sim/cockpit2/engine/actuators/throttle_ratio[1]", scale: 100, format: "{:.0}%"}, turn_cw: {command: "sim/engines/throttle_up_2"}, turn_ccw: {command: "sim/engines/throttle_down_2"}}
+      e4: {draw: {text: "PROP R", value: "sim/cockpit2/engine/actuators/prop_rotation_speed_rad_sec[1]", scale: 9.549297, format: "{:.0}"}, turn_cw: {command: "sim/engines/prop_up_2"}, turn_ccw: {command: "sim/engines/prop_down_2"}}
+      e5: {draw: {text: "MIX R", value: "sim/flightmodel/engine/ENGN_mixt[1]", scale: 100, format: "{:.0}%"}, turn_cw: {command: "sim/engines/mixture_up_2"}, turn_ccw: {command: "sim/engines/mixture_down_2"}}
+
+  # Weather keeps single numeric readings; cloud base/top collapse to coverage.
+  weather:
+    keys:
+      0: { draw: { text: WDIR, value: "sim/weather/region/wind_direction_degt[0]", format: "{:.0}" } }
+      1: { draw: { text: WSPD, value: "sim/weather/region/wind_speed_msc[0]", scale: 1.944, format: "{:.0}" } }   # m/s -> kts
+      2: { draw: { text: TEMP, value: "sim/weather/region/temperatures_aloft_deg_c[0]", format: "{:.0}" } }
+      3: { draw: { text: "CLD 3", value: "sim/weather/region/cloud_coverage_percent[2]", scale: 100.0, format: "{:.0}%" } }
+      4: { draw: { text: VIS, value: sim/weather/region/visibility_reported_sm, format: "{:.0}" } }
+      5: { draw: { text: DEW, value: "sim/weather/region/dewpoint_deg_c[0]", format: "{:.0}" } }
+      6: { draw: { text: TROPO, value: sim/weather/region/tropo_alt_m, scale: 3.28084, format: "{:.0}" } }   # m -> ft
+      7: { draw: { text: "CLD 2", value: "sim/weather/region/cloud_coverage_percent[1]", scale: 100.0, format: "{:.0}%" } }
+      8: { draw: { text: QNH, value: sim/weather/region/qnh_pas, scale: 0.0002953, format: "{:.2}" } }   # Pa -> inHg
+      9: { draw: { text: "QNH hPa", value: sim/weather/region/qnh_pas, scale: 0.01, format: "{:.0}" } }   # Pa -> hPa
+      10: { draw: { text: TRTMP, value: sim/weather/region/tropo_temp_c, format: "{:.0}" } }
+      11: { draw: { text: "CLD 1", value: "sim/weather/region/cloud_coverage_percent[0]", scale: 100.0, format: "{:.0}%" } }
+

@@ -158,11 +158,25 @@ rustdecks stands entirely on the work of **Pierre M. ([devleaks](https://github.
   lean reimplementation of a slice of cockpitdecks; for the full-featured,
   multi-deck, web-capable original, use cockpitdecks.
 
-The shipped SR22 ([`examples/cirrus-sr22.yaml`](examples/cirrus-sr22.yaml)) and
-Cessna 172 SP ([`examples/cessna-172.yaml`](examples/cessna-172.yaml)) profiles are
+The shipped SR22 ([`examples/cirrus-sr22.yaml`](examples/cirrus-sr22.yaml)),
+Cessna 172 SP ([`examples/cessna-172.yaml`](examples/cessna-172.yaml)), and
+Baron 58 ([`examples/beechcraft-baron-58.yaml`](examples/beechcraft-baron-58.yaml)) profiles are
 ported from my own cockpitdecks deck configs at
 [dlicudi/cockpitdecks-configs](https://github.com/dlicudi/cockpitdecks-configs).
 ([`examples/demo.yaml`](examples/demo.yaml) is a minimal vocabulary demo.)
+
+The stock Laminar Baron profile declares `BE58` for automatic selection. It
+includes twin-engine instruments, independent throttle/prop/mixture knobs on
+the pedestal page, AP, GPS, radios, transponder, weather, and four switch pages.
+On GROUND, hold START to crank; tap MAGS for BOTH or long-press for OFF. Fuel
+selectors step up on tap and down on long-press. BRK VALVE controls the valve
+that traps applied toe brakes; BRAKE % shows actual pressure. Porting compromises
+are documented in the YAML. Validated offline; simulator/flight testing remains.
+
+```sh
+cargo check-profile examples/beechcraft-baron-58.yaml
+cargo rd examples/beechcraft-baron-58.yaml
+```
 
 Code is MIT (see [LICENSE](LICENSE)); upstream MIT copyright notices for the
 ported protocol and SR22 profile are preserved in
