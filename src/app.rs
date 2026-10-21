@@ -580,7 +580,7 @@ impl App {
                     }
                 }
                 self.key_hold[i] = Some(command);
-            } else if self.long_press_action(index).is_some() {
+            } else if self.page().keys.get(&index).is_some_and(|k| k.long_press.is_some()) {
                 self.key_down[i] = Some(Instant::now());
             } else if let Some(a) = self.key_action(index) {
                 if self.key_tune(index).is_some() {
@@ -646,10 +646,23 @@ impl App {
     // --- Action lookup on the current page (cloned out to free the borrow) ---
 
     fn key_action(&self, index: u8) -> Option<Action> {
-        self.page().keys.get(&index)?.press.clone()
+        self.resolve_toggle(index, self.page().keys.get(&index)?.press.clone()?)
     }
     fn long_press_action(&self, index: u8) -> Option<Action> {
-        self.page().keys.get(&index)?.long_press.clone()
+        self.resolve_toggle(index, self.page().keys.get(&index)?.long_press.clone()?)
+    }
+
+    /// Turn an `on`/`off` toggle into the command for the key's current
+    /// state: `off` while its lamp reads lit (the same >= 0.5 test the
+    /// annunciator draws with), `on` otherwise. No reading yet -> no action,
+    /// rather than guess the switch's state.
+    fn resolve_toggle(&self, index: u8, action: Action) -> Option<Action> {
+        let Action::Toggle { on, off } = action else {
+            return Some(action);
+        };
+        let draw = self.page().keys.get(&index)?.draw.as_ref()?;
+        let lit = self.value_number(draw)? >= 0.5;
+        Some(Action::Command { command: if lit { off } else { on } })
     }
     fn hold_action(&self, index: u8) -> Option<Action> {
         self.page().keys.get(&index)?.hold.clone()
@@ -705,6 +718,9 @@ impl App {
                 }
             }
             Action::Page { page } => self.pending_page = Some(page),
+            // Resolved to a command by `resolve_toggle` before it gets here
+            // (validation keeps toggles on keys, which always resolve).
+            Action::Toggle { .. } => {}
         }
     }
 

@@ -177,6 +177,14 @@ pub enum Action {
         dataref: String,
         value: f64,
     },
+    /// A two-command switch (`press: { on: ..., off: ... }`) for aircraft that
+    /// ship separate ON/OFF commands but no toggle: fires `off` while the
+    /// key's own lamp reads lit (its `value` >= 0.5 after scale/offset — the
+    /// annunciator test), `on` otherwise. Keys only; needs `draw.value`.
+    Toggle {
+        on: String,
+        off: String,
+    },
 }
 
 fn default_brightness() -> f32 {
@@ -225,6 +233,7 @@ impl Profile {
         for action in default_actions(&self.encoders, &self.leds) {
             self.check_target("<defaults>", action)?;
         }
+        check_no_toggle("<defaults>", default_actions(&self.encoders, &self.leds))?;
         check_visuals("<defaults>", &self.encoders, &self.leds, &BTreeMap::new())?;
 
         for (name, page) in &self.pages {
@@ -246,6 +255,15 @@ impl Profile {
                         ));
                     }
                 }
+                // A toggle decides from the key's own reading.
+                let toggles = [&key.press, &key.long_press]
+                    .into_iter()
+                    .any(|a| matches!(a, Some(Action::Toggle { .. })));
+                if toggles && !key.draw.as_ref().is_some_and(|d| d.value.is_some()) {
+                    return Err(format!(
+                        "page `{name}`: key {idx}: `on`/`off` toggle needs a `draw.value` to read its state"
+                    ));
+                }
                 if let Some(t) = &key.tune {
                     check_ids(name, "tune target", std::iter::once(t), 'e', 5)?;
                     if key.hold.is_some() {
@@ -257,6 +275,7 @@ impl Profile {
             }
             check_ids(name, "encoder", page.encoders.keys(), 'e', 5)?;
             check_ids(name, "led", page.leds.keys(), 'b', 7)?;
+            check_no_toggle(name, default_actions(&page.encoders, &page.leds))?;
             for action in page.actions() {
                 self.check_target(name, action)?;
             }
@@ -292,6 +311,17 @@ fn default_actions<'a>(
     });
     let leds = leds.values().map(|l| l.press.as_ref());
     encs.chain(leds).flatten()
+}
+
+/// Encoders and LEDs have no lamp of their own to read, so no toggles.
+fn check_no_toggle<'a>(
+    ctx: &str,
+    mut actions: impl Iterator<Item = &'a Action>,
+) -> Result<(), String> {
+    if actions.any(|a| matches!(a, Action::Toggle { .. })) {
+        return Err(format!("{ctx}: `on`/`off` toggles are for keys only"));
+    }
+    Ok(())
 }
 
 /// Validate every color and icon reference in a page's draws (or the profile
@@ -561,6 +591,28 @@ pages:
         let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { hold: { page: main } }\n";
         let err = Profile::parse(yaml).unwrap_err();
         assert!(err.contains("must be a command"), "{err}");
+    }
+
+    #[test]
+    fn parses_toggle_on_key() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { value: v, lit_color: red }, press: { on: a_on, off: a_off } }\n";
+        let p = Profile::parse(yaml).expect("should parse");
+        let press = p.pages["main"].keys[&0].press.as_ref().unwrap();
+        assert!(matches!(press, Action::Toggle { on, off } if on == "a_on" && off == "a_off"));
+    }
+
+    #[test]
+    fn rejects_toggle_without_value() {
+        let yaml = "home: main\npages:\n  main:\n    keys:\n      0: { draw: { text: x }, press: { on: a, off: b } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("needs a `draw.value`"), "{err}");
+    }
+
+    #[test]
+    fn rejects_toggle_on_encoder() {
+        let yaml = "home: main\npages:\n  main:\n    encoders:\n      e0: { press: { on: a, off: b } }\n";
+        let err = Profile::parse(yaml).unwrap_err();
+        assert!(err.contains("keys only"), "{err}");
     }
 
     #[test]

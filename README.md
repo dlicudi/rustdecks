@@ -108,6 +108,9 @@ pages:
 - `{ command: <name> }` — fire an X-Plane command (momentary press+release)
 - `{ page: <name> }` — switch the deck to another page
 - `{ set-dataref: <name>, value: <num> }` — write a dataref
+- `{ on: <command>, off: <command> }` — keys only: a switch with separate
+  ON/OFF commands but no toggle. Fires `off` while the key's own `value` reads
+  lit (>= 0.5 after scale/offset), `on` otherwise
 
 Keys take `press` / `long_press`; encoders take `turn_cw` / `turn_ccw` / `press`;
 LEDs take `color` / `press`.
