@@ -1,0 +1,386 @@
+# Boeing 737-800 (Laminar Research stock, X-Plane 12) — Loupedeck Live.
+# Port of cockpitdecks-configs/decks/b737-800x, which targets the ZIBO mod:
+# over half its laminar/B738/* names don't exist on the stock aircraft. Every
+# binding here was resolved against the stock xlua scripts (B738.*.lua) and
+# the 3D cockpit's manipulators (objects/b738_cockpit.obj) — many stock
+# switches are plain sim/* commands, not laminar/B738/*. Not yet flight-tested.
+# Both stock and ZIBO report ICAO B738; autodetect takes the first profile
+# declaring it, so this must stay the only B738 profile until that changes.
+#
+# Stock lamps are pre-multiplied by panel brightness (the overhead BRIGHT/DIM
+# switch drops them to ~0.01), so annunciators sourced from
+# laminar/B738/annunciator/* carry `scale: 100` to stay lit when dimmed.
+#
+# Shared layout, with one 737 departure: b6 opens the annunciator six-pack
+# (the stock glareshield doesn't draw it) instead of a GPS/FMS page — the
+# CDU is on screen and there's no GPS unit to mirror.
+device: loupedeck-live
+aircraft: B738
+brightness: 0.7
+sim: { host: auto, port: 8086 }
+home: pfi
+
+# Common FCU knobs, jet variant (as the SF50): e5 is the MCP speed dial.
+# No press on THR — a stray push must not firewall both levers.
+# SPD push is the MCP IAS/MACH changeover; the readout is formatted for
+# knots, so in Mach mode it rounds (0.78 shows as 1).
+encoders:
+  e0:
+    draw: { text: THR, value: "sim/flightmodel/engine/ENGN_thro[0]", scale: 100.0, format: "{:.0}%" }
+    turn_cw: { command: sim/engines/throttle_up }
+    turn_ccw: { command: sim/engines/throttle_down }
+  e1:
+    draw: { text: HDG, value: sim/cockpit2/autopilot/heading_dial_deg_mag_pilot, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/heading_up }
+    turn_ccw: { command: sim/autopilot/heading_down }
+    press: { command: sim/autopilot/heading_sync }
+  e2:
+    draw: { text: QNH, value: sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot, format: "{:.2}" }
+    turn_cw: { command: sim/instruments/barometer_up }
+    turn_ccw: { command: sim/instruments/barometer_down }
+    press: { command: laminar/B738/EFIS_control/capt/push_button/std_press }
+  e3:
+    draw: { text: ALT, value: sim/cockpit2/autopilot/altitude_dial_ft, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/altitude_up }
+    turn_ccw: { command: sim/autopilot/altitude_down }
+    press: { command: sim/autopilot/altitude_sync }
+  e4:
+    draw: { text: VS, value: sim/cockpit2/autopilot/vvi_dial_fpm, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/vertical_speed_up }
+    turn_ccw: { command: sim/autopilot/vertical_speed_down }
+    press: { command: sim/autopilot/vertical_speed_sync }
+  e5:
+    draw: { text: SPD, value: sim/cockpit2/autopilot/airspeed_dial_kts_mach, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/airspeed_up }
+    turn_ccw: { command: sim/autopilot/airspeed_down }
+    press: { command: laminar/B738/autopilot/change_over_press }
+
+leds:
+  b0: { color: orange, press: { page: index } }
+  b1: { color: green, press: { page: pfi } }
+  b2: { color: blue, press: { page: switches_master } }
+  b3: { color: red, press: { page: ap } }
+  b4: { color: yellow, press: { page: radios } }
+  b5: { color: green, press: { page: engine } }
+  b6: { color: red, press: { page: annun } }
+  b7: { color: orange, press: { page: transponder } }
+
+pages:
+  index:
+    keys:
+      0:  { draw: { icon: pfi, text: PFI, accent: green },          press: { page: pfi } }
+      1:  { draw: { icon: switches, text: SW, accent: blue },        press: { page: switches_master } }
+      2:  { draw: { icon: icing, text: ICE, accent: cyan },          press: { page: switches_icing } }
+      3:  { draw: { icon: weather, text: WX, accent: blue },         press: { page: weather } }
+      4:  { draw: { icon: autopilot, text: AP, accent: red },        press: { page: ap } }
+      5:  { draw: { icon: f072, text: GROUND, accent: orange },      press: { page: switches_ground } }
+      6:  { draw: { icon: radio, text: COM, accent: yellow },        press: { page: radios } }
+      7:  { draw: { icon: engine, text: ENG, accent: green },        press: { page: engine } }
+      8:  { draw: { icon: views, text: VIEW, accent: gray },         press: { page: views } }
+      9:  { draw: { icon: transponder, text: XPDR, accent: orange }, press: { page: transponder } }
+      10: { draw: { icon: f071, text: ANNUN, accent: red },          press: { page: annun } }
+      11: { draw: { icon: f0eb, text: LIGHTS, accent: yellow },      press: { page: switches_lights } }
+
+  # Fuel in POUNDS (kg -> lb 2.20462): wing tanks as one L/R bar tile (8,630 lb
+  # each; amber below 1,000 lb — the 737 LOW threshold — red at half), centre
+  # tank as a number. Stock tank order is L/C/R = [0]/[1]/[2] (the ZIBO
+  # source read [2] as centre). FLAPS steps down on tap, up on long-press.
+  # Tap either fuel tile for the FUEL page (all three tanks as numbers).
+  # GEAR is display-only (lit = handle down): no deck gear keys this round.
+  # FIRE WARN / MASTER CAUT are the glareshield pair; tap = bell cutout /
+  # caution reset, as on the real lights.
+  pfi:
+    keys:
+      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0} kt", dash_below: 20, accent: green } }   # PFD tape floor: dashes at rest
+      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot, format: "{:.0}°", accent: green } }
+      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0} ft", accent: green } }
+      3: { draw: { text: VS, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}", accent: green } }
+      4: { draw: { text: "FUEL LB", scale: 2.20462, format: "{:.0}", max: 8630, low: 1000, accent: deepskyblue,
+                   bars: [ { value: "sim/cockpit2/fuel/fuel_quantity[0]", tag: L },
+                           { value: "sim/cockpit2/fuel/fuel_quantity[2]", tag: R } ] }, press: { page: fuel } }   # kg -> lb
+      5: { draw: { text: "CTR LB", value: "sim/cockpit2/fuel/fuel_quantity[1]", scale: 2.20462, format: "{:.0}", accent: deepskyblue }, press: { page: fuel } }
+      6: { draw: { text: "N1 1", value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
+      7: { draw: { text: "N1 2", value: "sim/cockpit2/engine/indicators/N1_percent[1]", format: "{:.1}%", accent: orange } }
+      8: { draw: { text: FLAPS, value: sim/cockpit2/controls/flap_handle_request_ratio, scale: 100.0, format: "{:.0}%", accent: green }, press: { command: sim/flight_controls/flaps_down }, long_press: { command: sim/flight_controls/flaps_up } }
+      9: { draw: { text: "FIRE WARN", value: laminar/B738/annunciator/fire_bell_annun, scale: 100, lit_color: red }, press: { command: laminar/B738/push_button/fire_bell_light1 } }
+      10: { draw: { text: "MASTER CAUT", value: laminar/B738/annunciator/master_caution_light, scale: 100, lit_color: orange }, press: { command: laminar/B738/push_button/master_caution1 } }
+      11: { draw: { text: GEAR, value: sim/cockpit2/controls/gear_handle_down, lit_color: green } }
+    leds:
+      b1: { color: white }
+
+  # MCP mode keys in panel order, lamps from the stock *_status datarefs.
+  # F/D and A/T ARM don't fit the 12 keys — they live on GROUND (set before
+  # takeoff).
+  ap:
+    keys:
+      0: { draw: { text: N1, value: laminar/B738/autopilot/n1_status, lit_color: green }, press: { command: laminar/B738/autopilot/n1_press } }
+      1: { draw: { text: SPD, value: laminar/B738/autopilot/speed_status1, lit_color: green }, press: { command: laminar/B738/autopilot/speed_press } }
+      2: { draw: { text: VNAV, value: laminar/B738/autopilot/vnav_status1, lit_color: green }, press: { command: laminar/B738/autopilot/vnav_press } }
+      3: { draw: { text: "LVL CHG", value: laminar/B738/autopilot/lvl_chg_status, lit_color: green }, press: { command: laminar/B738/autopilot/lvl_chg_press } }
+      4: { draw: { text: "HDG SEL", value: laminar/B738/autopilot/hdg_sel_status, lit_color: green }, press: { command: laminar/B738/autopilot/hdg_sel_press } }
+      5: { draw: { text: LNAV, value: laminar/B738/autopilot/lnav_status, lit_color: green }, press: { command: laminar/B738/autopilot/lnav_press } }
+      6: { draw: { text: "VOR LOC", value: laminar/B738/autopilot/vorloc_status, lit_color: green }, press: { command: laminar/B738/autopilot/vorloc_press } }
+      7: { draw: { text: APP, value: laminar/B738/autopilot/app_status, lit_color: green }, press: { command: laminar/B738/autopilot/app_press } }
+      8: { draw: { text: "ALT HLD", value: laminar/B738/autopilot/alt_hld_status, lit_color: green }, press: { command: laminar/B738/autopilot/alt_hld_press } }
+      9: { draw: { text: "V/S", value: laminar/B738/autopilot/vs_status, lit_color: green }, press: { command: laminar/B738/autopilot/vs_press } }
+      10: { draw: { text: "CMD A", value: laminar/B738/autopilot/cmd_a_status, lit_color: green }, press: { command: laminar/B738/autopilot/cmd_a_press } }
+      11: { draw: { text: "CMD B", value: laminar/B738/autopilot/cmd_b_status, lit_color: green }, press: { command: laminar/B738/autopilot/cmd_b_press } }
+    leds:
+      b3: { color: white }
+
+  # System annunciator six-pack. The stock xlua computes all twelve lamps but
+  # the 3D glareshield leaves their panel blank — this page is where to see
+  # them (the 3D panel glows only when lit). Left pair of columns = captain's
+  # six-pack, right pair = F/O's, in the NG panel order (matches the stock
+  # cockpit object's column order). OVHT/DET reads six_pack_fire.
+  # No recall command on the stock aircraft; MASTER CAUT on PFI resets. FUEL
+  # opens the FUEL page — like looking up at the overhead panel behind it. Stock logic is simplified: IRS = GPS failure (no IRS model),
+  # ANTI-ICE = ice detected, HYD = system A or B below 1300 psi (lit with
+  # pumps off on the ground, as on the real aircraft).
+  annun:
+    keys:
+      0:  { draw: { text: "FLT CONT", value: laminar/B738/annunciator/six_pack_flt_cont, scale: 100, lit_color: orange } }
+      1:  { draw: { text: ELEC, value: laminar/B738/annunciator/six_pack_elec, scale: 100, lit_color: orange } }
+      2:  { draw: { text: "ANTI-ICE", value: laminar/B738/annunciator/six_pack_ice, scale: 100, lit_color: orange } }
+      3:  { draw: { text: ENG, value: laminar/B738/annunciator/six_pack_eng, scale: 100, lit_color: orange } }
+      4:  { draw: { text: IRS, value: laminar/B738/annunciator/six_pack_irs, scale: 100, lit_color: orange } }
+      5:  { draw: { text: APU, value: laminar/B738/annunciator/six_pack_apu, scale: 100, lit_color: orange } }
+      6:  { draw: { text: HYD, value: laminar/B738/annunciator/six_pack_hyd, scale: 100, lit_color: orange } }
+      7:  { draw: { text: OVERHEAD, value: laminar/B738/annunciator/six_pack_overhead, scale: 100, lit_color: orange } }
+      8:  { draw: { text: FUEL, value: laminar/B738/annunciator/six_pack_fuel, scale: 100, lit_color: orange }, press: { page: fuel } }
+      9:  { draw: { text: "OVHT/DET", value: laminar/B738/annunciator/six_pack_fire, scale: 100, lit_color: orange } }
+      10: { draw: { text: DOORS, value: laminar/B738/annunciator/six_pack_doors, scale: 100, lit_color: orange } }
+      11: { draw: { text: "AIR COND", value: laminar/B738/annunciator/six_pack_air_cond, scale: 100, lit_color: orange } }
+    leds:
+      b6: { color: white }
+
+  # Electrical / APU. Stock gen, GPU and APU-gen switches are spring-loaded
+  # with separate ON/OFF commands (note the stock naming: *_dn is ON, *_up is
+  # OFF), bound as `on`/`off` toggles: a tap flips the switch from what its
+  # lamp shows (the real sim state). BAT likewise (the stock off handler also
+  # sheds the APU). APU: tap switches the start switch OFF <-> ON (lamp =
+  # switch at ON); then HOLD "APU START" (spring START) until RUN lights.
+  switches_master:
+    keys:
+      0: { draw: { text: BAT, value: "sim/cockpit2/electrical/battery_on[0]", lit_color: deepskyblue }, press: { on: sim/electrical/battery_1_on, off: sim/electrical/battery_1_off } }
+      1: { draw: { text: APU, value: laminar/B738/spring_toggle_switch/APU_start_pos, lit_color: deepskyblue }, press: { on: laminar/B738/spring_toggle_switch/APU_start_pos_dn, off: laminar/B738/spring_toggle_switch/APU_start_pos_up } }
+      2: { draw: { text: "APU START", value: sim/cockpit2/electrical/APU_running, lit_color: green }, hold: { command: laminar/B738/spring_toggle_switch/APU_start_pos_dn } }
+      3: { draw: { text: GPU, value: sim/cockpit/electrical/gpu_on, lit_color: deepskyblue }, press: { on: laminar/B738/toggle_switch/gpu_pos_dn, off: laminar/B738/toggle_switch/gpu_pos_up } }
+      4: { draw: { text: "GEN 1", value: "sim/cockpit2/electrical/generator_on[0]", lit_color: deepskyblue }, press: { on: laminar/B738/switch/gen1_dn, off: laminar/B738/switch/gen1_up } }
+      5: { draw: { text: "GEN 2", value: "sim/cockpit2/electrical/generator_on[1]", lit_color: deepskyblue }, press: { on: laminar/B738/switch/gen2_dn, off: laminar/B738/switch/gen2_up } }
+      6: { draw: { text: "APU GEN L", value: laminar/B738/electrical/apu_genL_status, lit_color: deepskyblue }, press: { on: laminar/B738/switch/apuL_dn, off: laminar/B738/switch/apuL_up } }
+      7: { draw: { text: "APU GEN R", value: laminar/B738/electrical/apu_genR_status, lit_color: deepskyblue }, press: { on: laminar/B738/switch/apuR_dn, off: laminar/B738/switch/apuR_up } }
+      8: { draw: { text: MASTER, accent: blue } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white }
+
+  # STROBE is the 3-position POSITION switch: tap steps up (STEADY -> OFF ->
+  # STROBE & STEADY), long-press steps down. LAND toggles all landing lights
+  # (on = the stock spring switch). TAXI: tap steps brighter, long-press
+  # dimmer/off. Logo, wing and runway-turnoff lights are generic-light
+  # toggles (generic_NN -> index NN-1). Wheel-well and seat-belt omitted.
+  switches_lights:
+    keys:
+      0: { draw: { text: LAND, value: "sim/cockpit2/switches/landing_lights_switch[0]", lit_color: deepskyblue }, press: { on: laminar/B738/spring_switch/landing_lights_all, off: sim/lights/landing_lights_off } }
+      1: { draw: { text: TAXI, value: laminar/B738/toggle_switch/taxi_light_brightness_pos, lit_color: deepskyblue }, press: { command: laminar/B738/toggle_switch/taxi_light_brightness_pos_dn }, long_press: { command: laminar/B738/toggle_switch/taxi_light_brightness_pos_up } }
+      2: { draw: { text: "RWY L", value: "sim/cockpit2/switches/generic_lights_switch[2]", lit_color: deepskyblue }, press: { command: sim/lights/generic_03_light_tog } }
+      3: { draw: { text: "RWY R", value: "sim/cockpit2/switches/generic_lights_switch[3]", lit_color: deepskyblue }, press: { command: sim/lights/generic_04_light_tog } }
+      4: { draw: { text: STROBE, value: sim/cockpit2/switches/strobe_lights_on, lit_color: deepskyblue }, press: { command: laminar/B738/toggle_switch/position_light_up }, long_press: { command: laminar/B738/toggle_switch/position_light_down } }
+      5: { draw: { text: BEACON, value: sim/cockpit2/switches/beacon_on, lit_color: deepskyblue }, press: { command: sim/lights/beacon_lights_toggle } }
+      6: { draw: { text: LOGO, value: "sim/cockpit2/switches/generic_lights_switch[1]", lit_color: deepskyblue }, press: { command: sim/lights/generic_02_light_tog } }
+      7: { draw: { text: WING, value: "sim/cockpit2/switches/generic_lights_switch[0]", lit_color: deepskyblue }, press: { command: sim/lights/generic_01_light_tog } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Anti-ice. Probe heat has only ON/OFF commands, bound as a toggle. Window
+  # heat: the two forward panes only ([0] L FWD, [1] R FWD); the side panes
+  # (window3/window4) are omitted for space — set them in the cockpit.
+  switches_icing:
+    keys:
+      0: { draw: { text: "WING A/I", value: sim/cockpit2/ice/ice_surfce_heat_on, lit_color: deepskyblue }, press: { command: sim/ice/wing_heat_tog } }
+      1: { draw: { text: "ENG 1 A/I", value: "sim/cockpit2/ice/ice_inlet_heat_on_per_engine[0]", lit_color: deepskyblue }, press: { command: sim/ice/inlet_heat0_tog } }
+      2: { draw: { text: "ENG 2 A/I", value: "sim/cockpit2/ice/ice_inlet_heat_on_per_engine[1]", lit_color: deepskyblue }, press: { command: sim/ice/inlet_heat1_tog } }
+      3: { draw: { text: "PROBE A", value: laminar/B738/toggle_switch/capt_probes_pos, lit_color: deepskyblue }, press: { on: laminar/B738/toggle_switch/capt_probes_pos_on, off: laminar/B738/toggle_switch/capt_probes_pos_off } }
+      4: { draw: { text: "PROBE B", value: laminar/B738/toggle_switch/fo_probes_pos, lit_color: deepskyblue }, press: { on: laminar/B738/toggle_switch/fo_probes_pos_on, off: laminar/B738/toggle_switch/fo_probes_pos_off } }
+      5: { draw: { text: "WDW L FWD", value: "sim/cockpit2/ice/ice_window_heat_on_window[0]", lit_color: deepskyblue }, press: { command: sim/ice/window_heat_tog } }
+      6: { draw: { text: "WDW R FWD", value: "sim/cockpit2/ice/ice_window_heat_on_window[1]", lit_color: deepskyblue }, press: { command: sim/ice/window2_heat_tog } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Before-takeoff setup. F/D (captain's) and A/T ARM sit here because the
+  # MCP page is full. A/T toggles arm / hard-off. AUTOBRK shows the raw
+  # selector (0 RTO, 1 OFF, 2-4 = 1-3, 5 MAX); tap up, long-press down.
+  # Fuel pumps live on the FUEL page. PARK BRK lamp is the stock annunciator.
+  switches_ground:
+    keys:
+      0: { draw: { text: "F/D", value: sim/cockpit2/autopilot/flight_director_command_bars_pilot, lit_color: cyan }, press: { command: sim/autopilot/fdir_command_bars_toggle } }
+      1: { draw: { text: "A/T ARM", value: sim/cockpit2/autopilot/autothrottle_arm, lit_color: cyan }, press: { on: sim/autopilot/autothrottle_arm, off: sim/autopilot/autothrottle_hard_off } }
+      2: { draw: { text: "YAW DMPR", value: sim/cockpit2/switches/yaw_damper_on, lit_color: deepskyblue }, press: { command: sim/systems/yaw_damper_toggle } }
+      3: { draw: { text: AUTOBRK, value: sim/cockpit2/switches/auto_brake_level, format: "{:.0}" }, press: { command: sim/flight_controls/brakes_up_auto }, long_press: { command: sim/flight_controls/brakes_dn_auto } }
+      7: { draw: { text: "PARK BRK", value: laminar/B738/annunciator/parking_brake, scale: 100, lit_color: red }, press: { command: sim/flight_controls/park_brake_valve_toggle } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Fuel — the overhead fuel panel in L / C / R columns, quantities in POUNDS
+  # as the 737 fuel display shows them (kg -> lb 2.20462). The stock aircraft
+  # models one pump per tank, ON/OFF commands bound as toggles.
+  # LOW PRESS: the stock pair per tank fire together (pump on and tank near
+  # empty), so one lamp per tank; unlike the real light, it stays dark with
+  # the pump off. X-FEED lamp = the VALVE OPEN light; tap toggles the valve.
+  # Reached from the PFI fuel tiles or the FUEL six-pack lamp.
+  fuel:
+    keys:
+      0: { draw: { text: "FUEL L", value: "sim/cockpit2/fuel/fuel_quantity[0]", scale: 2.20462, format: "{:.0}", accent: deepskyblue } }
+      1: { draw: { text: "CTR", value: "sim/cockpit2/fuel/fuel_quantity[1]", scale: 2.20462, format: "{:.0}", accent: deepskyblue } }
+      2: { draw: { text: "FUEL R", value: "sim/cockpit2/fuel/fuel_quantity[2]", scale: 2.20462, format: "{:.0}", accent: deepskyblue } }
+      3: { draw: { text: "X-FEED", value: laminar/B738/annunciator/crossfeed, scale: 100, lit_color: deepskyblue }, press: { on: laminar/B738/toggle_switch/crossfeed_valve_on, off: laminar/B738/toggle_switch/crossfeed_valve_off } }
+      4: { draw: { text: "PUMP L", value: "sim/cockpit2/fuel/fuel_tank_pump_on[0]", lit_color: deepskyblue }, press: { on: sim/fuel/fuel_tank_pump_1_on, off: sim/fuel/fuel_tank_pump_1_off } }
+      5: { draw: { text: "PUMP C", value: "sim/cockpit2/fuel/fuel_tank_pump_on[1]", lit_color: deepskyblue }, press: { on: sim/fuel/fuel_tank_pump_2_on, off: sim/fuel/fuel_tank_pump_2_off } }
+      6: { draw: { text: "PUMP R", value: "sim/cockpit2/fuel/fuel_tank_pump_on[2]", lit_color: deepskyblue }, press: { on: sim/fuel/fuel_tank_pump_3_on, off: sim/fuel/fuel_tank_pump_3_off } }
+      8: { draw: { text: "LOW P L", value: laminar/B738/annunciator/low_fuel_press_l1, scale: 100, lit_color: orange } }
+      9: { draw: { text: "LOW P C", value: laminar/B738/annunciator/low_fuel_press_c1, scale: 100, lit_color: orange } }
+      10: { draw: { text: "LOW P R", value: laminar/B738/annunciator/low_fuel_press_r1, scale: 100, lit_color: orange } }
+
+  # Engine: paired readings in adjacent tiles, FF in PPH (kg/s -> lb/hr
+  # 7936.6). START shows the stock selector (-1 GRD, 0 OFF, 1 CONT, 2 FLT):
+  # tap steps up, long-press steps down — so GRD is always a deliberate long
+  # press from OFF. COND: lit = IDLE; tap = IDLE, long-press = CUTOFF (a stray
+  # tap can't shut an engine down).
+  engine:
+    keys:
+      0: { draw: { text: "N1 1", value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
+      1: { draw: { text: "N1 2", value: "sim/cockpit2/engine/indicators/N1_percent[1]", format: "{:.1}%", accent: orange } }
+      2: { draw: { text: "EGT 1", value: "sim/cockpit2/engine/indicators/EGT_deg_cel[0]", format: "{:.0}°", accent: orange } }
+      3: { draw: { text: "EGT 2", value: "sim/cockpit2/engine/indicators/EGT_deg_cel[1]", format: "{:.0}°", accent: orange } }
+      4: { draw: { text: "FF 1", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]", scale: 7936.6, format: "{:.0}", accent: deepskyblue } }
+      5: { draw: { text: "FF 2", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[1]", scale: 7936.6, format: "{:.0}", accent: deepskyblue } }
+      6: { draw: { text: "OIL P 1", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[0]", format: "{:.0}", accent: orange } }
+      7: { draw: { text: "OIL P 2", value: "sim/cockpit2/engine/indicators/oil_pressure_psi[1]", format: "{:.0}", accent: orange } }
+      8: { draw: { text: "START 1", value: laminar/B738/spring_knob/starter_1, format: "{:.0}" }, press: { command: laminar/B738/knob/starter1_up }, long_press: { command: laminar/B738/knob/starter1_dn } }
+      9: { draw: { text: "START 2", value: laminar/B738/spring_knob/starter_2, format: "{:.0}" }, press: { command: laminar/B738/knob/starter2_up }, long_press: { command: laminar/B738/knob/starter2_dn } }
+      10: { draw: { text: "COND 1", value: laminar/B738/engine/slider/condition_lever1, lit_color: green }, press: { command: laminar/B738/engines/condition_lever_1_idle }, long_press: { command: laminar/B738/engines/condition_lever_1_cutoff } }
+      11: { draw: { text: "COND 2", value: laminar/B738/engine/slider/condition_lever2, lit_color: green }, press: { command: laminar/B738/engines/condition_lever_2_idle }, long_press: { command: laminar/B738/engines/condition_lever_2_cutoff } }
+    leds:
+      b5: { color: white }
+
+  # Shared radio layout: tap swaps; knob push/side cell toggles coarse/fine.
+  # Optional x-copilot PTT keys omitted; no plugin dependency.
+  radios:
+    keys:
+      0: { draw: { standby: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e0, press: { command: sim/radios/com1_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      3: { draw: { standby: sim/cockpit/radios/nav1_stdby_freq_hz, value: sim/cockpit/radios/nav1_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e3, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { standby: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e1, press: { command: sim/radios/com2_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      7: { draw: { standby: sim/cockpit/radios/nav2_stdby_freq_hz, value: sim/cockpit/radios/nav2_freq_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e4, press: { command: sim/radios/nav2_standy_flip } }
+      10: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}", accent: orange }, press: { page: transponder } }
+      11: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+    leds:
+      b4: { color: white }
+    encoders:
+      e0:
+        draw: { text: COM1 }
+        turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com1_coarse_down_833 }
+      e1:
+        draw: { text: COM2 }
+        turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com2_coarse_down_833 }
+      e2:
+        draw: { text: "SQK 12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+        press: { command: laminar/B738/push_button/transponder_ident_dn }
+      e3:
+        draw: { text: NAV1 }
+        turn_cw: { command: sim/radios/stby_nav1_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav1_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav1_coarse_down }
+      e4:
+        draw: { text: NAV2 }
+        turn_cw: { command: sim/radios/stby_nav2_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav2_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav2_coarse_down }
+      e5:
+        draw: { text: "SQK 34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+        press: { command: laminar/B738/push_button/transponder_ident_dn }
+
+  # Mode is the stock rotary (MODE -/+, readback = raw knob position) rather
+  # than sim ON/OFF/STBY/ALT, which would desync the cockpit knob. IDENT is
+  # the stock button.
+  transponder:
+    keys:
+      0: { draw: { text: SQUAWK, value: sim/cockpit/radios/transponder_code, format: "{:.0}" } }
+      1: { draw: { text: "+100" }, press: { command: sim/transponder/transponder_hundreds_up } }
+      2: { draw: { text: "+10" }, press: { command: sim/transponder/transponder_tens_up } }
+      3: { draw: { text: "+1" }, press: { command: sim/transponder/transponder_ones_up } }
+      4: { draw: { text: "MODE -" }, press: { command: laminar/B738/knob/transponder_mode_dn } }
+      5: { draw: { text: "MODE +" }, press: { command: laminar/B738/knob/transponder_mode_up } }
+      8: { draw: { text: IDENT, value: sim/cockpit/radios/transponder_id, lit_color: yellow }, press: { command: laminar/B738/push_button/transponder_ident_dn } }
+      10: { draw: { text: "VFR 7000" }, press: { set-dataref: sim/cockpit/radios/transponder_code, value: 7000 } }
+      11: { draw: { text: MODE, value: laminar/B738/knob/transponder_pos, format: "{:.0}" } }
+    leds:
+      b7: { color: white }
+    encoders:
+      e0:
+        draw: { text: "12" }
+        turn_cw: { command: sim/transponder/transponder_12_up }
+        turn_ccw: { command: sim/transponder/transponder_12_down }
+      e3:
+        draw: { text: "34" }
+        turn_cw: { command: sim/transponder/transponder_34_up }
+        turn_ccw: { command: sim/transponder/transponder_34_down }
+
+  # Weather — aircraft-independent, same as the SR22 page.
+  weather:
+    keys:
+      0: { draw: { text: WDIR, value: "sim/weather/region/wind_direction_degt[0]", format: "{:.0}°" } }
+      1: { draw: { text: WSPD, value: "sim/weather/region/wind_speed_msc[0]", scale: 1.944, format: "{:.0} kt" } }   # m/s -> kts
+      2: { draw: { text: TEMP, value: "sim/weather/region/temperatures_aloft_deg_c[0]", format: "{:.0}°" } }
+      3: { draw: { text: "CLD 3", value: "sim/weather/region/cloud_coverage_percent[2]", scale: 100.0, format: "{:.0}%" } }
+      4: { draw: { text: VIS, value: sim/weather/region/visibility_reported_sm, format: "{:.0} sm" } }
+      5: { draw: { text: DEW, value: "sim/weather/region/dewpoint_deg_c[0]", format: "{:.0}°" } }
+      6: { draw: { text: TROPO, value: sim/weather/region/tropo_alt_m, scale: 3.28084, format: "{:.0} ft" } }   # m -> ft
+      7: { draw: { text: "CLD 2", value: "sim/weather/region/cloud_coverage_percent[1]", scale: 100.0, format: "{:.0}%" } }
+      8: { draw: { text: QNH, value: sim/weather/region/qnh_pas, scale: 0.0002953, format: "{:.2}" } }   # Pa -> inHg
+      9: { draw: { text: "QNH hPa", value: sim/weather/region/qnh_pas, scale: 0.01, format: "{:.0}" } }   # Pa -> hPa
+      10: { draw: { text: TRTMP, value: sim/weather/region/tropo_temp_c, format: "{:.0}°" } }
+      11: { draw: { text: "CLD 1", value: "sim/weather/region/cloud_coverage_percent[0]", scale: 100.0, format: "{:.0}%" } }
+
+  # Views — aircraft-independent, same as the SR22 page: recall on tap,
+  # store on long-press.
+  views:
+    keys:
+      0: { draw: { text: "LOOK 0" }, press: { command: sim/view/quick_look_0 }, long_press: { command: sim/view/quick_look_0_mem } }
+      1: { draw: { text: "LOOK 1" }, press: { command: sim/view/quick_look_1 }, long_press: { command: sim/view/quick_look_1_mem } }
+      2: { draw: { text: "LOOK 2" }, press: { command: sim/view/quick_look_2 }, long_press: { command: sim/view/quick_look_2_mem } }
+      3: { draw: { text: "LOOK 3" }, press: { command: sim/view/quick_look_3 }, long_press: { command: sim/view/quick_look_3_mem } }
+      4: { draw: { text: "LOOK 4" }, press: { command: sim/view/quick_look_4 }, long_press: { command: sim/view/quick_look_4_mem } }
+      5: { draw: { text: "LOOK 5" }, press: { command: sim/view/quick_look_5 }, long_press: { command: sim/view/quick_look_5_mem } }
+      6: { draw: { text: "LOOK 6" }, press: { command: sim/view/quick_look_6 }, long_press: { command: sim/view/quick_look_6_mem } }
+      7: { draw: { text: "LOOK 7" }, press: { command: sim/view/quick_look_7 }, long_press: { command: sim/view/quick_look_7_mem } }
+      8: { draw: { text: "3D CKPT" }, press: { command: sim/view/3d_cockpit_cmnd_look } }
+      9: { draw: { text: CHASE }, press: { command: sim/view/chase } }
+      10: { draw: { text: FORWARD }, press: { command: sim/view/forward_with_nothing } }
+      11: { draw: { text: PHYSICS }, press: { command: sim/view/show_physics_model } }
