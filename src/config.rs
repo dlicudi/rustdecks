@@ -89,15 +89,24 @@ pub struct Key {
 pub struct Encoder {
     /// Rendered into this encoder's side-strip cell.
     pub draw: Option<Draw>,
+    /// Turn a bounded selector or rheostat using the draw's raw dataref.
+    pub adjust: Option<Adjustment>,
     pub turn_cw: Option<Action>,
     pub turn_ccw: Option<Action>,
     /// Fired instead of `turn_cw`/`turn_ccw` while the encoder is in coarse
-    /// mode. Touching the encoder's side-strip cell toggles fine/coarse (the
-    /// cell shows `»` while coarse); without these bindings the cell touch
-    /// acts as `press` and every detent is fine.
+    /// mode. A knob push or side-strip touch toggles fine/coarse when
+    /// configured. Otherwise both inputs fire `press`.
     pub turn_cw_coarse: Option<Action>,
     pub turn_ccw_coarse: Option<Action>,
     pub press: Option<Action>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adjustment {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -112,8 +121,8 @@ pub struct Led {
 /// dataref) transformed by `scale`/`offset` and rendered with `format`.
 ///
 /// If `lit_color` is set, the surface renders as an annunciator: the value is
-/// treated as on/off state (>= 0.5 is on), the cell fills with `lit_color` when
-/// on and a dimmed shade when off, and the label is shown instead of a number.
+/// treated as on/off state (>= 0.5 is on). A light bar appears above
+/// the label. The lens stays neutral while off.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Draw {
@@ -121,12 +130,15 @@ pub struct Draw {
     /// Dataref path whose value is displayed.
     pub value: Option<String>,
     /// Standby-frequency dataref: presence switches the key to a radio tile —
-    /// standby on top (white, carries the tuning-field highlight), the active
+    /// standby on top (amber, carries the tuning-field highlight), the active
     /// frequency (`value`) below in green, no label. The shared
     /// `scale`/`offset`/`format` apply to both lines.
     pub standby: Option<String>,
-    /// Rust format string applied to the value, e.g. `"{:.0}"`. Default `"{}"`.
+    /// Numeric format, e.g. `"{:.0}"`. The speed dial and unindexed ToLiss
+    /// thrust levers have mode-aware defaults. Other readings default to `"{}"`.
     pub format: Option<String>,
+    /// Selector labels indexed by the scaled value, starting at zero.
+    pub positions: Option<Vec<String>>,
     pub scale: Option<f64>,
     pub offset: Option<f64>,
     /// Below this value (after scale/offset) the readout shows dashes instead
@@ -342,6 +354,21 @@ fn check_visuals(
         if let Some(d) = &e.draw {
             check_draw(&format!("{ctx} encoder {id}"), d)?;
         }
+        if let Some(a) = e.adjust {
+            if e.draw.as_ref().and_then(|d| d.value.as_ref()).is_none() {
+                return Err(format!("{ctx} encoder {id}: `adjust` requires draw.value"));
+            }
+            if e.turn_cw.is_some() || e.turn_ccw.is_some()
+                || e.turn_cw_coarse.is_some() || e.turn_ccw_coarse.is_some()
+            {
+                return Err(format!("{ctx} encoder {id}: `adjust` replaces turn actions"));
+            }
+            if !(a.min.is_finite() && a.max.is_finite() && a.min < a.max
+                && a.step.is_finite() && a.step > 0.0 && a.step <= a.max - a.min)
+            {
+                return Err(format!("{ctx} encoder {id}: invalid `adjust` limits or step"));
+            }
+        }
     }
     for (id, l) in leds {
         if let Some(c) = &l.color {
@@ -354,6 +381,18 @@ fn check_visuals(
 }
 
 fn check_draw(ctx: &str, d: &Draw) -> Result<(), String> {
+    if let Some(labels) = &d.positions {
+        if d.value.is_none() || labels.len() < 2 || labels.iter().any(|s| s.trim().is_empty()) {
+            return Err(format!("{ctx}: `positions` requires a `value` and at least two non-empty labels"));
+        }
+        if d.format.is_some() || d.standby.is_some() || d.lit_color.is_some()
+            || d.icon.is_some() || d.bars.is_some()
+        {
+            return Err(format!(
+                "{ctx}: `positions` cannot be combined with `format`/`standby`/`lit_color`/`icon`/`bars`"
+            ));
+        }
+    }
     let colors = [
         ("text_color", &d.text_color),
         ("bg_color", &d.bg_color),
@@ -535,6 +574,39 @@ pages:
         let p = Profile::parse(yaml).expect("should parse");
         let draw = p.pages["main"].keys[&0].draw.as_ref().unwrap();
         assert_eq!(draw.bars.as_ref().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn rejects_invalid_dial_bindings() {
+        for enc in [
+            "adjust: { min: 0, max: 1, step: 1 }",
+            "draw: { value: v }, adjust: { min: 0, max: 1, step: 0 }",
+            "draw: { value: v }, adjust: { min: 1, max: 0, step: 1 }",
+            "draw: { value: v }, adjust: { min: 0, max: 1, step: .nan }",
+            "draw: { value: v }, adjust: { min: 0, max: 1, step: 1 }, turn_cw: { command: c }",
+        ] {
+            let yaml = format!("home: main\npages:\n  main:\n    encoders:\n      e0: {{ {enc} }}");
+            assert!(Profile::parse(&yaml).unwrap_err().contains("adjust"), "{enc}");
+        }
+    }
+
+    #[test]
+    fn positions_require_a_selector_and_distinct_display_type() {
+        for draw in [
+            "positions: [A, B]",
+            "value: s, positions: []",
+            "value: s, positions: [A]",
+            "value: s, positions: [A, ' ']",
+            "value: s, positions: [A, B], format: '{}'",
+            "value: s, positions: [A, B], standby: s2",
+            "value: s, positions: [A, B], lit_color: green",
+            "value: s, positions: [A, B], icon: radio",
+            "value: s, positions: [A, B], bars: [{value: fuel}], max: 100",
+        ] {
+            let yaml = format!("home: main\npages:\n  main:\n    keys:\n      0: {{ draw: {{ {draw} }} }}");
+            let err = Profile::parse(&yaml).unwrap_err();
+            assert!(err.contains("positions"), "{err}");
+        }
     }
 
     #[test]

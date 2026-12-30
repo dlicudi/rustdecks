@@ -4,34 +4,39 @@
 //! Deliberately tiny: an in-house RGB888 canvas plus `fontdue` for glyphs. No
 //! shape/path library — a cell is a background fill plus one or two text lines.
 //!
-//! The look is a rustdecks theme, not a per-aircraft one: labels in B612
-//! (designed for cockpit displays), every value readout on the 7-segment face
-//! with faint ghost segments, like an LCD. Profiles don't pick fonts.
+//! A shared cockpit panel. Amber Segment7 windows, DIN legends and recessed
+//! status lights. Narrow DIN digits keep radio channels and side strips legible.
 
 use fontdue::Font;
 
 use crate::device::{KEY_SIZE, SIDE_H, SIDE_W};
 
-/// B612 (SIL OFL) for labels; Segment7 (SIL OFL) for value readouts.
-const LABEL_FONT: &[u8] = include_bytes!("../assets/fonts/B612-Regular.ttf");
+const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/D-DIN-Bold.otf");
+const NARROW_FONT: &[u8] = include_bytes!("../assets/fonts/D-DINCondensed-Bold.otf");
 const VALUE_FONT: &[u8] = include_bytes!("../assets/fonts/Segment7Standard.otf");
 /// FontAwesome 6 Free (Solid) for icon glyphs on nav/menu keys.
 const ICON_FONT: &[u8] = include_bytes!("../assets/fonts/FontAwesome6-Solid.otf");
 
 /// Units and literals inside a value render in the label face at this fraction
 /// of the value size (like the small unit annotations on real avionics).
-const UNIT_SCALE: f32 = 0.62;
+const UNIT_SCALE: f32 = 0.49;
 
-/// Tile frame and accent-bar geometry, shared by every key. The accent runs
-/// along the bottom edge, which the bezel half-shades at a normal viewing
-/// angle — thick enough that a clear band still peeks out above the shade.
-const FRAME_COLOR: [u8; 3] = [70, 73, 84];
-const ACCENT_H: usize = 9;
-/// Corner radius for key tiles (matches the Loupedeck's own rounded look).
-const CORNER_R: f32 = 12.0;
+const WHITE: [u8; 3] = [235, 242, 247];
+const MUTED: [u8; 3] = [144, 164, 180];
+const CYAN: [u8; 3] = [97, 217, 248];
+const AMBER: [u8; 3] = [255, 179, 77];
+const GREEN_LED: [u8; 3] = [40, 200, 60];
+const GREEN: [u8; 3] = [95, 250, 153];
 
-/// Visual style for a rendered cell. Cockpit defaults: gold label, cyan value,
-/// near-black background.
+/// Gesture cues come from the binding, never a profile styling option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cue {
+    Page,
+    Hold,
+    LongPress,
+}
+
+/// Shared panel palette and interaction state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     pub label_color: [u8; 3],
@@ -41,14 +46,11 @@ pub struct Style {
     pub value_size: f32,
     /// Optional accent bar painted along the bottom edge of the key.
     pub accent: Option<[u8; 3]>,
-    /// Draw a 1px frame around the tile.
+    /// Draw a raised rim around button faces.
     pub border: bool,
-    /// Whether a label-only key has an action behind it: pressable keys render
-    /// as a raised button plate, inert ones (e.g. the current tab of a page
-    /// cluster) as the same button latched in.
+    pub cue: Option<Cue>,
+    /// An unbound label-only key marks the current tab.
     pub pressable: bool,
-    /// Finger currently on the key: a pressable button renders latched while
-    /// held, so it visibly sinks and pops back up on release.
     pub pressed: bool,
     /// Tuning-field highlight on the value: the selected digit group (integer
     /// or fraction part around the decimal point) gets an amber underline
@@ -66,13 +68,14 @@ pub enum HlField {
 impl Default for Style {
     fn default() -> Self {
         Style {
-            label_color: [228, 190, 70],
-            value_color: [120, 210, 235],
-            bg_color: [22, 22, 26],
-            label_size: 15.0,
-            value_size: 27.0,
+            label_color: WHITE,
+            value_color: AMBER,
+            bg_color: [3, 4, 6],
+            label_size: 16.0,
+            value_size: 36.0,
             accent: None,
             border: true,
+            cue: None,
             pressable: true,
             pressed: false,
             hl: None,
@@ -80,8 +83,7 @@ impl Default for Style {
     }
 }
 
-/// Side-cell tuning-step markers: a small dot for fine, a bigger filled
-/// circle for coarse. The strip renderer gives them their own size and color.
+/// The mirror uses dots. On the side strip these become FINE and COARSE.
 pub const STEP_FINE: &str = "\u{b7}";
 pub const STEP_COARSE: &str = "\u{25cf}";
 
@@ -99,15 +101,16 @@ pub struct Bar {
     pub tag: Option<char>,
     /// Fill fraction, 0..=1 (clamped).
     pub frac: f32,
-    /// Seven-seg readout under the bar.
+    /// Numeric readout under the bar.
     pub text: String,
     /// Fill and readout color — the caller picks the green/amber/red band.
     pub color: [u8; 3],
 }
 
 pub struct Renderer {
-    label: Font,
-    value: Font,
+    text: Font,
+    narrow: Font,
+    digits: Font,
     icons: Font,
 }
 
@@ -115,106 +118,84 @@ impl Renderer {
     pub fn new() -> Result<Renderer, String> {
         let opts = fontdue::FontSettings::default();
         Ok(Renderer {
-            label: Font::from_bytes(LABEL_FONT, opts).map_err(|e| e.to_string())?,
-            value: Font::from_bytes(VALUE_FONT, opts).map_err(|e| e.to_string())?,
+            text: Font::from_bytes(TEXT_FONT, opts).map_err(|e| e.to_string())?,
+            narrow: Font::from_bytes(NARROW_FONT, opts).map_err(|e| e.to_string())?,
+            digits: Font::from_bytes(VALUE_FONT, opts).map_err(|e| e.to_string())?,
             icons: Font::from_bytes(ICON_FONT, opts).map_err(|e| e.to_string())?,
         })
     }
 
-    /// Render one 90x90 center key: optional accent bar, label near the top,
-    /// value in the middle on the segment face, framed.
+    /// A readout sits behind a recessed black window. Button faces have
+    /// a raised rim and a separate pressed state. Leave blank cells black.
     pub fn key(&self, label: Option<&str>, value: Option<&str>, style: &Style) -> Vec<u8> {
-        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
-        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
-        if let (Some(text), None) = (label, value) {
-            // Button: an accent tints the plate (no top bar on buttons), tying
-            // a tab to its page cluster's color without shouting.
-            let tint = |base: [u8; 3]| match style.accent {
-                Some(a) => mix(base, a, 0.14),
-                None => base,
-            };
-            let (x0, y0, y1) = (10usize, 22usize, 72usize);
-            let avail = (KEY_SIZE as usize - 2 * x0) as f32 - 14.0;
-            let size = fit(&self.label, text, style.label_size + 2.0, avail);
-            let baseline = (y0 + y1) as i32 / 2 + 6;
-            if style.pressable && !style.pressed {
-                // A tall, convex, shadowed plate: reads as a physical button.
-                let shadow = mix(style.bg_color, [0, 0, 0], 0.55);
-                let plate = tint(mix(style.bg_color, [255, 255, 255], 0.17));
-                c.pill(x0, y0 + 4, KEY_SIZE as usize - x0, y1 + 4, 11.0, shadow, 0.0);
-                c.pill(x0, y0, KEY_SIZE as usize - x0, y1, 11.0, plate, 0.0);
-                // Top glint, so the face looks domed rather than flat.
-                let glint = mix(plate, [255, 255, 255], 0.30);
-                c.pill(x0 + 5, y0 + 3, KEY_SIZE as usize - x0 - 5, y0 + 7, 2.0, glint, 0.0);
-                self.line(&mut c, &self.label, text, size, [222, 227, 235], baseline);
-            } else {
-                // Latched in — sunk to where the shadow was, no shadow, darker
-                // face, an inset shade along the top edge. Two ways here: a
-                // finger holding the button down (white text), or the current
-                // tab of a page cluster (gold label, nothing to press).
-                let plate = tint(mix(style.bg_color, [255, 255, 255], 0.08));
-                let inset = mix(style.bg_color, [0, 0, 0], 0.5);
-                let fg = if style.pressable { [222, 227, 235] } else { style.label_color };
-                c.pill(x0, y0 + 4, KEY_SIZE as usize - x0, y1 + 4, 11.0, plate, 0.0);
-                c.pill(x0 + 5, y0 + 7, KEY_SIZE as usize - x0 - 5, y0 + 11, 2.0, inset, 0.0);
-                self.line(&mut c, &self.label, text, size, fg, baseline + 4);
-            }
-            return self.finish(c, style);
-        }
-        self.accent(&mut c, style);
-        if let Some(text) = label {
-            self.line(&mut c, &self.label, text, style.label_size, style.label_color, 18);
-        }
+        let mut c = face(style);
         if let Some(text) = value {
-            self.value_line(&mut c, text, style.value_size, style, 63);
+            c.fill_rect(0, 0, 90, 90, [24, 32, 40]);
+            c.pill(1, 28, 89, 78, 4.0, [70, 81, 90], 0.0);
+            c.pill(1, 26, 89, 76, 4.0, style.bg_color, 0.0);
+            if let Some(name) = label {
+                self.caption(&mut c, name, style.label_size, 20, style.label_color);
+            }
+            if text.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+                // A named position fills the amber window as a single DIN legend.
+                let size = fit(&self.narrow, text, 30.0, 78.0);
+                let baseline = 50 + (size * 0.36).round() as i32;
+                self.line(&mut c, &self.narrow, text, size, style.value_color, baseline);
+            } else {
+                self.value_line(&mut c, text, style);
+            }
+        } else if let Some(text) = label {
+            c.keycap(style);
+            let color = if style.pressable { style.label_color } else { CYAN };
+            if let Some(name) = text.strip_prefix("PULL ") {
+                self.caption(&mut c, "PULL", 13.0, 32, MUTED);
+                self.caption(&mut c, name, 24.0, 60, color);
+            } else {
+                let size = if text.chars().count() == 1 { 32.0 } else { 19.0 };
+                let cy = if style.cue.is_some() { 41 } else { 44 };
+                self.legend(&mut c, text, size, cy, color);
+            }
+            if style.cue == Some(Cue::Hold) {
+                self.caption(&mut c, "HOLD", 11.0, 73, MUTED);
+            }
         }
         self.finish(c, style)
     }
 
-    /// Draw a value readout like an LCD: digits sit in segment-face cells over
-    /// faint ghost `8`s, the point/colon gets a tight cell (a full digit cell
-    /// reads as a gap), and anything that isn't part of the number — units like
-    /// `%` or `ft`, literals like `ON` — sets smaller in the label face.
-    fn value_line(&self, c: &mut Canvas, text: &str, size: f32, style: &Style, baseline: i32) {
-        let cx = c.w as f32 / 2.0;
-        let avail = c.w as f32 - 12.0;
-        self.value_line_at(c, text, size, style, baseline, cx, avail);
+    /// Condense long legends before wrapping. In particular keep the
+    /// selector number with its name on paired MASTER 1 / MASTER 2 keys.
+    fn legend(&self, c: &mut Canvas, text: &str, size: f32, cy: i32, color: [u8; 3]) {
+        let mut font = &self.text;
+        if fit(font, text, size, 69.0) < 16.0 {
+            font = &self.narrow;
+            if fit(font, text, size, 69.0) < 15.0 {
+                if let Some((top, bottom)) = text.split_once(' ') {
+                    self.caption(c, top, 15.0, cy - 2, color);
+                    self.caption(c, bottom, 15.0, cy + 13, color);
+                    return;
+                }
+            }
+        }
+        let height = fit(font, text, size, 70.0);
+        self.line_at(c, font, text, height, color, cy + (height * 0.36) as i32, 45.0);
     }
 
-    /// `value_line` centered on `cx` instead of the tile: bar-gauge readouts
-    /// sit under their own bar, not the tile's midline.
-    #[allow(clippy::too_many_arguments)]
-    fn value_line_at(
-        &self,
-        c: &mut Canvas,
-        text: &str,
-        size: f32,
-        style: &Style,
-        baseline: i32,
-        cx: f32,
-        avail: f32,
-    ) {
+    /// Fit the digits and smaller unit suffix into the same recessed window.
+    fn value_line(&self, c: &mut Canvas, text: &str, style: &Style) {
         let width = |s: f32| -> f32 { text.chars().map(|ch| self.value_advance(ch, s)).sum() };
-        let mut size = size;
+        let mut size = style.value_size;
         let w = width(size);
-        if w > avail && w > 0.0 {
-            size *= avail / w;
+        if w > 79.0 {
+            size *= 79.0 / w;
         }
-        let faint = mix(style.bg_color, style.value_color, 0.09);
-        // Below ~20px the segment strokes thin to sub-pixel and wash out on the
-        // physical panel, so small sizes double-strike 1px apart to stay bold.
-        let seg = |c: &mut Canvas, ch: char, at: f32, color: [u8; 3]| {
-            glyph(c, &self.value, ch, size, at, baseline, color);
-            if size < 20.0 {
-                glyph(c, &self.value, ch, size, at + 1.0, baseline, color);
-            }
-        };
+        // Centre the segment face vertically as well as horizontally.
+        let baseline = 50 + (size * 0.38).round() as i32;
         // Selected tuning field: digits before the '.' (Int) or after (Frac)
         // get an amber underline bar, so the field the encoder is driving is
         // clear without shouting over the readout itself.
         let mut past_dot = false;
         let mut hl_span: Option<(f32, f32)> = None;
-        let mut pen = (cx - width(size) / 2.0).max(0.0);
+        let mut pen = (c.w as f32 - width(size)) / 2.0;
         for ch in text.chars() {
             let adv = self.value_advance(ch, size);
             let in_hl = match style.hl {
@@ -231,15 +212,14 @@ impl Renderer {
                 past_dot = true;
             }
             if ch.is_ascii_digit() {
-                seg(c, '8', pen, faint);
-                seg(c, ch, pen, style.value_color);
+                glyph(c, &self.digits, ch, size, pen, baseline, style.value_color);
             } else if matches!(ch, '.' | ':' | '-') {
                 // Center the ink in the tightened cell, ignoring font bearings.
-                let m = self.value.metrics(ch, size);
+                let m = self.digits.metrics(ch, size);
                 let at = pen + (adv - m.width as f32) / 2.0 - m.xmin as f32;
-                seg(c, ch, at, style.value_color);
+                glyph(c, &self.digits, ch, size, at, baseline, style.value_color);
             } else {
-                glyph(c, &self.label, ch, UNIT_SCALE * size, pen, baseline, style.value_color);
+                glyph(c, &self.text, ch, UNIT_SCALE * size, pen, baseline, style.label_color);
             }
             pen += adv;
         }
@@ -252,90 +232,116 @@ impl Renderer {
         }
     }
 
-    /// Pen advance for one value character: digits get the full LCD digit cell,
+    /// Pen advance for one value character: digits get the same width,
     /// point/colon a fraction of one, units their natural label-face width.
     fn value_advance(&self, ch: char, size: f32) -> f32 {
         if matches!(ch, '.' | ':') {
-            self.value.metrics('8', size).advance_width * 0.45
-        } else if ch.is_ascii_digit() || ch == '-' {
-            self.value.metrics('8', size).advance_width
+            self.digits.metrics('8', size).advance_width * 0.45
+        } else if ch == '-' {
+            self.digits.metrics('8', size).advance_width * 0.72
+        } else if ch.is_ascii_digit() {
+            self.digits.metrics('8', size).advance_width
         } else {
-            self.label.metrics(ch, UNIT_SCALE * size).advance_width
+            self.text.metrics(ch, UNIT_SCALE * size).advance_width
         }
     }
 
-    /// Render a 90x90 icon key: a large centered glyph with an optional small
-    /// label beneath. Falls back to a plain text key if the font lacks the glyph.
-    /// A radio tile: standby frequency on top (white — the line the knob
-    /// tunes, carrying the field highlight) and active below (green). No
-    /// label — the tile sits directly beside its knob, whose side cell names
-    /// the radio.
+    /// Standby is the tunable line. The active frequency never carries
+    /// the underline. DIN Condensed keeps all six COM digits readable.
     pub fn radio_key(&self, standby: Option<&str>, active: Option<&str>, style: &Style) -> Vec<u8> {
-        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
-        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
-        self.accent(&mut c, style);
-        let mut stby_style = *style;
-        stby_style.value_color = [235, 235, 240];
-        self.value_line(&mut c, standby.unwrap_or("---"), 22.0, &stby_style, 30);
-        // Swap hint on its own middle row: tapping the tile trades the lines.
-        self.line(&mut c, &self.icons, "\u{f338}", 13.0, BAND_GRAY, 55);
-        let mut act_style = *style;
-        act_style.value_color = [70, 215, 90];
-        act_style.hl = None;
-        self.value_line(&mut c, active.unwrap_or("---"), 22.0, &act_style, 76);
-        self.finish(c, style)
+        let mut c = face(style);
+        c.pill(1, 3, 89, 87, 5.0, [16, 22, 29], 0.0);
+        let stby = standby.unwrap_or("---");
+        let size = fit(&self.narrow, stby, 27.0, 82.0);
+        self.line_at(&mut c, &self.narrow, stby, size, style.value_color, 33, 45.0);
+        if let (Some(field), Some((int, frac))) = (style.hl, stby.split_once('.')) {
+            let width = |s: &str| text_width(&self.narrow, s, size);
+            let left = (90.0 - width(stby)) / 2.0;
+            let right = 90.0 - left;
+            let (x0, x1) = match field {
+                HlField::Int => (left, left + width(int)),
+                HlField::Frac => (right - width(frac), right),
+            };
+            c.fill_rect(x0.round() as usize, 39, x1.round() as usize, 41, AMBER);
+        }
+        self.line(&mut c, &self.icons, "\u{f338}", 10.0, MUTED, 51);
+        self.line(&mut c, &self.narrow, active.unwrap_or("---"), 27.0, GREEN, 74);
+        c.to_rgb565_le()
     }
 
     pub fn icon_key(&self, glyph: char, label: Option<&str>, style: &Style) -> Vec<u8> {
         if self.icons.lookup_glyph_index(glyph) == 0 {
-            return self.key(label, None, style); // missing glyph -> show the label
+            return self.key(label, None, style);
         }
-        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
-        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
-        self.accent(&mut c, style);
-        let icon_baseline = if label.is_some() { 50 } else { 58 };
-        self.line(&mut c, &self.icons, &glyph.to_string(), 46.0, [216, 222, 230], icon_baseline);
+        let mut c = face(style);
+        c.keycap(style);
+        let (size, y) = if label.is_some() { (24.0, 43) } else { (32.0, 55) };
+        self.line_at(&mut c, &self.icons, &glyph.to_string(), size, style.label_color, y, 45.0);
         if let Some(text) = label {
-            self.line(&mut c, &self.label, text, 13.0, style.label_color, 78);
+            self.caption(&mut c, text, 15.0, 67, style.label_color);
         }
         self.finish(c, style)
     }
 
-    /// Render a 90x90 annunciator key: a dark tile with a small LED bar near the
-    /// top that glows `color` when `lit` (dim when not) and the label below in
-    /// white. The classic cockpit indicator look, instead of a full-cell flood.
+    /// The same master lenses and voice controls are used across aircraft.
+    /// Keep the lens neutral until its bound dataref actually lights it.
     pub fn annunciator(&self, label: &str, lit: bool, color: [u8; 3], style: &Style) -> Vec<u8> {
-        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, [16, 16, 18]);
-        tile_gradient(&mut c, [18, 18, 21], 0, KEY_SIZE as usize);
-        let (bar, glow, fg) = if lit {
-            (color, 12.0, [235, 235, 235])
+        let mut c = face(style);
+        if matches!(label, "MASTER WARN" | "MASTER CAUT") {
+            let ink = if lit { color } else { [107, 119, 128] };
+            c.pill(5, 10, 85, 80, 4.0, [48, 51, 55], 0.0);
+            c.pill(7, 12, 83, 78, 3.0, [10, 12, 14], 0.0);
+            self.caption(&mut c, "MASTER", 14.0, 39, ink);
+            self.caption(&mut c, &label[7..], 22.0, 61, ink);
+            if lit {
+                c.pill(20, 18, 70, 22, 1.0, color, 3.0);
+            }
+        } else if style.cue == Some(Cue::Hold) && matches!(label, "PTT COP" | "PTT ATC") {
+            let (symbol, name) = if label == "PTT COP" {
+                ("\u{f590}", "CREW") // headset
+            } else {
+                ("\u{f519}", "ATC") // radio tower
+            };
+            c.keycap(style);
+            let ink = if lit { color } else { style.label_color };
+            self.line_at(&mut c, &self.icons, symbol, 23.0, ink, 43, 45.0);
+            self.caption(&mut c, name, 16.0, 66, style.label_color);
+            if lit {
+                c.pill(24, 12, 66, 16, 1.0, color, 3.0);
+            }
         } else {
-            (dim(color), 0.0, [120, 120, 120])
-        };
-        c.pill(16, 14, KEY_SIZE as usize - 16, 28, 6.4, bar, glow);
-        self.line(&mut c, &self.label, label, style.label_size + 3.0, fg, 62);
+            c.keycap(style);
+            c.pill(15, 15, 75, 38, 2.0, [9, 12, 14], 0.0);
+            let lens = match (lit, color) {
+                (false, _) => [30, 35, 38],
+                (true, GREEN_LED) => GREEN,
+                (true, rgb) => rgb,
+            };
+            for y in [19, 24, 29] {
+                c.pill(21, y, 69, y + 4, 0.5, lens, if lit { 2.0 } else { 0.0 });
+            }
+            self.legend(&mut c, label, 20.0, 57, style.label_color);
+        }
         self.finish(c, style)
     }
 
     /// Render a 90x90 bar-gauge key: one or two vertical tanks with a small
-    /// tag letter above each and a seven-seg readout beneath — the Perspective
+    /// tag letter above each and a numeric readout beneath — the Perspective
     /// Fuel Qty / TKS boxes shrunk to a tile. The caller picks each fill color
     /// (the green/amber/red band), and the readout renders in the same color
     /// so the EIS color language carries through.
     pub fn bar_key(&self, label: Option<&str>, bars: &[Bar], style: &Style) -> Vec<u8> {
-        let mut c = Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color);
-        tile_gradient(&mut c, style.bg_color, 0, KEY_SIZE as usize);
-        self.accent(&mut c, style);
+        let mut c = face(style);
         // Tag row tucks under the label; without a label the bars grow taller.
         let (tag_base, y0) = if let Some(text) = label {
-            self.line(&mut c, &self.label, text, 12.0, style.label_color, 14);
+            self.line(&mut c, &self.text, text, 12.0, style.label_color, 14);
             (29, 33usize)
         } else {
             (16, 20usize)
         };
         // Content stops well short of the tile bottom: the device bezel
         // shades the screen's bottom edge at a normal viewing angle.
-        let y1 = 62usize;
+        let y1 = 59usize;
         const BW: usize = 16;
         for (i, bar) in bars.iter().enumerate() {
             let cx = match bars.len() {
@@ -343,7 +349,7 @@ impl Renderer {
                 _ => 27.0 + 36.0 * i as f32,
             };
             if let Some(tag) = bar.tag {
-                self.line_at(&mut c, &self.label, &tag.to_string(), 11.0, [130, 135, 145], tag_base, cx);
+                self.line_at(&mut c, &self.text, &tag.to_string(), 11.0, [130, 135, 145], tag_base, cx);
             }
             // Track: a lighter outline pill with a darker well inset 1px.
             let (x0, x1) = (cx as usize - BW / 2, cx as usize + BW / 2);
@@ -359,80 +365,53 @@ impl Renderer {
                 let y = y1 - 1 - (q * (y1 - y0 - 2) as f32) as usize;
                 c.fill_rect(x0 + 3, y, x1 - 3, y + 1, mix(style.bg_color, [255, 255, 255], 0.30));
             }
-            let readout = Style { value_color: bar.color, ..*style };
-            self.value_line_at(&mut c, &bar.text, 15.0, &readout, 79, cx, 40.0);
+            let size = fit(&self.narrow, &bar.text, 16.0, 34.0);
+            self.line_at(&mut c, &self.narrow, &bar.text, size, bar.color, 76, cx);
         }
         self.finish(c, style)
     }
 
-    /// Paint the optional accent bar along the bottom edge — the bezel shades
-    /// that zone at a normal viewing angle, so it costs no content space and
-    /// still reads as a color cue.
-    fn accent(&self, c: &mut Canvas, style: &Style) {
-        if let Some(rgb) = style.accent {
-            c.fill_rect(0, c.h - ACCENT_H, c.w, c.h, rgb);
-        }
-    }
-
-    /// Round the tile corners, stroke the frame (if enabled), and pack to the
-    /// device format.
+    /// Keep the edge marks clear of the windows and of the key legends.
     fn finish(&self, mut c: Canvas, style: &Style) -> Vec<u8> {
-        c.round_frame(CORNER_R, if style.border { Some(FRAME_COLOR) } else { None });
+        match style.cue {
+            Some(Cue::LongPress) => {
+                for x in [38, 44, 50] {
+                    c.fill_rect(x, 76, x + 3, 78, MUTED);
+                }
+            }
+            Some(Cue::Page) if style.accent.is_none() => {
+                c.fill_rect(37, 80, 53, 81, [65, 80, 90]);
+            }
+            _ => {}
+        }
+        if let Some(rgb) = style.accent {
+            c.fill_rect(34, 80, 56, 82, rgb);
+        }
         c.to_rgb565_le()
     }
 
-    /// Render a 60x270 side strip from up to three (label, value) cells, stacked.
-    /// Cells are only 60px wide, so use smaller type than the 90px keys.
     pub fn side_strip(&self, cells: &[Option<(String, String)>; 3], style: &Style) -> Vec<u8> {
-        const STRIP_LABEL: f32 = 13.0;
-        // The segment face is narrower than the label face, so it can run a
-        // little larger in the 60px column and still fit "121.300".
-        const STRIP_VALUE: f32 = 20.0;
-        let mut c = Canvas::new(SIDE_W as usize, SIDE_H as usize, style.bg_color);
-        let cell_h = SIDE_H as usize / 3; // 90
-        for i in 0..3 {
-            // Per-cell gradient so each knob's readout reads as its own tile.
-            tile_gradient(&mut c, style.bg_color, i * cell_h, (i + 1) * cell_h);
-        }
+        let mut c = Canvas::new(SIDE_W as usize, SIDE_H as usize, [15, 21, 27]);
         for (i, cell) in cells.iter().enumerate() {
-            let Some((label, value)) = cell else { continue };
-            let base = (i * cell_h) as i32;
-            self.line(&mut c, &self.label, label, STRIP_LABEL, style.label_color, base + 34);
-            // Tuning-step selector: two rings side by side, ordered like the
-            // digit groups on the tile — MHz left, kHz right — with an amber
-            // dot in whichever the knob is driving.
-            match value.as_str() {
-                STEP_FINE | STEP_COARSE => {
-                    let coarse = value == STEP_COARSE;
-                    const D: usize = 16; // ring diameter
-                    const GAP: usize = 8;
-                    let y0 = i * cell_h + 50;
-                    let x0 = (SIDE_W as usize - (2 * D + GAP)) / 2;
-                    // Approximate the cell gradient where the rings sit, so
-                    // their interiors blend into the tile face.
-                    let t = (y0 + D / 2 - i * cell_h) as f32 / cell_h as f32;
-                    let inner = mix(
-                        mix(style.bg_color, [255, 255, 255], 0.07),
-                        mix(style.bg_color, [0, 0, 0], 0.35),
-                        t,
-                    );
-                    for (j, x) in [x0, x0 + D + GAP].into_iter().enumerate() {
-                        c.pill(x, y0, x + D, y0 + D, D as f32 / 2.0, [110, 112, 120], 0.0);
-                        c.pill(x + 2, y0 + 2, x + D - 2, y0 + D - 2, (D - 4) as f32 / 2.0, inner, 0.0);
-                        // Left ring = MHz (coarse), right = kHz (fine).
-                        if (j == 0) == coarse {
-                            c.pill(x + 5, y0 + 5, x + D - 5, y0 + D - 5, (D - 10) as f32 / 2.0, BAND_AMBER, 0.0);
-                        }
-                    }
-                }
-                _ => self.value_line(&mut c, value, STRIP_VALUE, style, base + 63),
+            let base = i * KEY_SIZE as usize;
+            if i > 0 {
+                c.fill_rect(9, base, 51, base + 1, [48, 56, 64]);
             }
+            let Some((label, value)) = cell else { continue };
+            let y = if value.is_empty() { 49 } else { 31 };
+            self.line(&mut c, &self.text, label, 14.0, [181, 196, 211], base as i32 + y);
+            let text = match value.as_str() {
+                STEP_FINE => "FINE",
+                STEP_COARSE => "COARSE",
+                s => s,
+            };
+            self.line(&mut c, &self.narrow, text, 25.0, style.value_color, base as i32 + 59);
         }
-        for i in 1..3 {
-            c.fill_rect(6, i * cell_h, SIDE_W as usize - 6, i * cell_h + 1, [52, 54, 62]);
-        }
-        c.round_frame(10.0, None);
         c.to_rgb565_le()
+    }
+
+    fn caption(&self, c: &mut Canvas, text: &str, size: f32, y: i32, color: [u8; 3]) {
+        self.line(c, &self.text, text, size, color, y);
     }
 
     /// Draw one horizontally-centered line of text with its baseline at `baseline`,
@@ -446,19 +425,11 @@ impl Renderer {
     /// `line` centered on `cx` instead of the tile.
     #[allow(clippy::too_many_arguments)]
     fn line_at(&self, c: &mut Canvas, font: &Font, text: &str, size: f32, color: [u8; 3], baseline: i32, cx: f32) {
-        let size = fit(font, text, size, c.w as f32 - 12.0);
-        let glyphs: Vec<_> = text
-            .chars()
-            .map(|ch| (ch, font.metrics(ch, size)))
-            .collect();
-        let total: f32 = glyphs.iter().map(|(_, m)| m.advance_width).sum();
-        let mut pen = (cx - total / 2.0).max(0.0);
-        for (ch, m) in glyphs {
-            let (metrics, bitmap) = font.rasterize(ch, size);
-            let gx = (pen + metrics.xmin as f32).round() as i32;
-            let gy = baseline - metrics.ymin - metrics.height as i32;
-            c.blit(&bitmap, metrics.width, metrics.height, gx, gy, color);
-            pen += m.advance_width;
+        let size = fit(font, text, size, c.w as f32 - 8.0);
+        let mut pen = (cx - text_width(font, text, size) / 2.0).max(0.0);
+        for ch in text.chars() {
+            glyph(c, font, ch, size, pen, baseline, color);
+            pen += font.metrics(ch, size).advance_width;
         }
     }
 }
@@ -518,40 +489,17 @@ impl Canvas {
         }
     }
 
-    /// Fill rows [y0,y1) with a vertical gradient from `top` to `bottom`.
-    fn vgradient(&mut self, y0: usize, y1: usize, top: [u8; 3], bottom: [u8; 3]) {
-        let y1 = y1.min(self.h);
-        let span = (y1 - y0).max(2) as f32 - 1.0;
-        for y in y0..y1 {
-            let c = mix(top, bottom, (y - y0) as f32 / span);
-            for x in 0..self.w {
-                self.px[y * self.w + x] = c;
-            }
+    /// The narrow highlight at the top and a recessed lower edge give
+    /// controls a common shape without outlining every pixel of the grid.
+    fn keycap(&mut self, style: &Style) {
+        if style.border && !style.pressed {
+            self.pill(4, 4, 86, 85, 7.0, [76, 83, 89], 0.0);
+            self.pill(4, 6, 86, 86, 7.0, [18, 21, 23], 0.0);
+            self.pill(5, 5, 85, 82, 6.0, [39, 45, 52], 0.0);
+            self.pill(7, 7, 83, 81, 5.0, [28, 32, 38], 0.0);
         }
-    }
-
-    /// Carve antialiased rounded corners (fading to the black bezel between
-    /// keys) and stroke an optional ~1px border just inside the edge.
-    fn round_frame(&mut self, radius: f32, border: Option<[u8; 3]>) {
-        let (w, h) = (self.w as f32, self.h as f32);
-        for y in 0..self.h {
-            for x in 0..self.w {
-                let d = sd_round_rect(x as f32 + 0.5, y as f32 + 0.5, w, h, radius);
-                let px = &mut self.px[y * self.w + x];
-                if let Some(fc) = border {
-                    let a = 1.0 - (d + 1.0).abs(); // band centered 1px inside the edge
-                    if a > 0.0 {
-                        *px = mix(*px, fc, a);
-                    }
-                }
-                if d > 0.0 {
-                    let keep = (1.0 - d).max(0.0);
-                    for v in px.iter_mut() {
-                        *v = (*v as f32 * keep) as u8;
-                    }
-                }
-            }
-        }
+        let face = if style.pressed { [13, 18, 22] } else { [32, 36, 40] };
+        self.pill(8, 8, 82, 80, 5.0, face, 0.0);
     }
 
     /// Fill a rounded rect (radius `r`) over [x0,x1) x [y0,y1) with antialiased
@@ -592,8 +540,7 @@ impl Canvas {
     }
 
     /// Pack to RGB565 little-endian (RRRRR GGGGGG BBBBB), 2 bytes per pixel.
-    /// Ordered 4x4 Bayer dither: the gentle tile gradients span only a few
-    /// 5/6-bit levels, so plain truncation shows as wide horizontal bands.
+    /// Ordered 4x4 Bayer dither keeps soft light edges smooth at 5/6 bits.
     fn to_rgb565_le(&self) -> Vec<u8> {
         const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
         let mut out = Vec::with_capacity(self.px.len() * 2);
@@ -625,7 +572,7 @@ pub fn parse_color(s: &str) -> Option<[u8; 3]> {
         "black" => [0, 0, 0],
         "white" => [255, 255, 255],
         "red" => [220, 40, 40],
-        "green" => [40, 200, 60],
+        "green" => GREEN_LED,
         "blue" => [40, 90, 220],
         "yellow" => [230, 210, 40],
         "orange" => [240, 150, 30],
@@ -660,18 +607,13 @@ pub fn icon_glyph(name: &str) -> Option<char> {
     char::from_u32(cp)
 }
 
-/// Darken a color to roughly an unlit-annunciator shade.
-fn dim(c: [u8; 3]) -> [u8; 3] {
-    [
-        (c[0] as f32 * 0.22) as u8,
-        (c[1] as f32 * 0.22) as u8,
-        (c[2] as f32 * 0.22) as u8,
-    ]
+fn text_width(font: &Font, text: &str, size: f32) -> f32 {
+    text.chars().map(|ch| font.metrics(ch, size).advance_width).sum()
 }
 
 /// Shrink `size` until `text` set in `font` fits within `avail` pixels.
 fn fit(font: &Font, text: &str, size: f32, avail: f32) -> f32 {
-    let w: f32 = text.chars().map(|ch| font.metrics(ch, size).advance_width).sum();
+    let w = text_width(font, text, size);
     if w > avail && w > 0.0 {
         size * avail / w
     } else {
@@ -697,12 +639,8 @@ fn sd_round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
     (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - r
 }
 
-/// Subtle top-lit vertical gradient over rows [y0,y1), so a tile reads as a
-/// physical button rather than a flat flood.
-fn tile_gradient(c: &mut Canvas, bg: [u8; 3], y0: usize, y1: usize) {
-    let top = mix(bg, [255, 255, 255], 0.07);
-    let bottom = mix(bg, [0, 0, 0], 0.35);
-    c.vgradient(y0, y1, top, bottom);
+fn face(style: &Style) -> Canvas {
+    Canvas::new(KEY_SIZE as usize, KEY_SIZE as usize, style.bg_color)
 }
 
 #[cfg(test)]
@@ -722,6 +660,60 @@ mod tests {
         let r = Renderer::new().unwrap();
         let buf = r.key(Some("GEN"), Some("123"), &Style::default());
         assert_eq!(buf.len(), 90 * 90 * 2);
+    }
+
+    #[test]
+    fn unlit_lenses_are_neutral_and_gestures_are_distinct() {
+        let r = Renderer::new().unwrap();
+        let lamp = |lit, color, cue| {
+            r.annunciator("AP1", lit, color, &Style { cue, ..Style::default() })
+        };
+        let off = lamp(false, BAND_GREEN, None);
+        assert_eq!(off, lamp(false, BAND_RED, None));
+        assert_ne!(off, lamp(true, BAND_GREEN, None));
+        let page = lamp(false, BAND_GREEN, Some(Cue::Page));
+        let long = lamp(false, BAND_GREEN, Some(Cue::LongPress));
+        assert_ne!(off, page);
+        assert_ne!(off, long);
+        assert_ne!(page, long);
+    }
+
+    #[test]
+    fn voice_keys_show_different_icons_and_follow_the_live_lamp() {
+        let r = Renderer::new().unwrap();
+        let style = Style { cue: Some(Cue::Hold), ..Style::default() };
+        let crew = r.annunciator("PTT COP", false, CYAN, &style);
+        let atc = r.annunciator("PTT ATC", false, AMBER, &style);
+        let tx = r.annunciator("PTT COP", true, CYAN, &style);
+        // The headset boom extends just below the middle of the key.
+        let caption = 50 * KEY_SIZE as usize * 2;
+        assert!(crew[..caption] != atc[..caption], "voice icons must differ");
+        assert!(crew[..caption] != tx[..caption], "PTT must light on transmit");
+        assert!(crew[caption..] == tx[caption..], "keep the caption stable");
+    }
+
+    #[test]
+    fn master_lenses_are_dark_until_triggered() {
+        let r = Renderer::new().unwrap();
+        for (name, color) in [("MASTER WARN", BAND_RED), ("MASTER CAUT", BAND_AMBER)] {
+            let lamp = |lit, rgb| r.annunciator(name, lit, rgb, &Style::default());
+            assert_eq!(lamp(false, color), lamp(false, WHITE));
+            assert_ne!(lamp(false, color), lamp(true, color));
+        }
+    }
+
+    #[test]
+    fn radio_selection_changes_only_standby() {
+        let r = Renderer::new().unwrap();
+        let radio = |field| {
+            let style = Style { hl: Some(field), ..Style::default() };
+            r.radio_key(Some("119.225"), Some("121.700"), &style)
+        };
+        let fine = radio(HlField::Frac);
+        let coarse = radio(HlField::Int);
+        let half = fine.len() / 2;
+        assert_ne!(fine[..half], coarse[..half]);
+        assert_eq!(fine[half..], coarse[half..]);
     }
 
     #[test]

@@ -65,8 +65,9 @@ knob/tile pairing like the `radios` page, accent-color meanings). If a new
 aircraft seems to need a different visual treatment, that's a change to the
 theme in `src/render.rs`, discussed first — not a profile-local override.
 
-The theme itself: every value readout renders on the 7-segment face
-automatically, labels in B612 — profiles don't pick fonts. `Draw` also has
+The shared panel theme uses amber Segment7 windows, D-DIN legends and
+D-DIN Condensed on radios, bar gauges and side strips. Profiles don't
+pick fonts. `Draw` also has
 `accent` (a colored bar along the tile's bottom edge — the zone the device
 bezel half-shades at a normal viewing angle — e.g. to colour-match an index
 icon to its nav-button LED) and `dash_below` (a floor under which a readout

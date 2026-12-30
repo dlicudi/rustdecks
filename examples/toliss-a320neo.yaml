@@ -1,0 +1,820 @@
+# ToLiss A320neo (A20N, X-Plane 12) — Loupedeck Live.
+# From cockpitdecks-configs/decks/toliss-airbus-a320-neo/deckconfig/loupedecklive1.
+# Cross-checked against XFlightCrew's toliss_a320neo profile, sim datarefs
+# and start/flight probes. Names checked against the live ToLiss 1.3.3 Web API.
+# This deck mapping still needs flight testing. Only the PTT/panel keys on
+# Flight, FCU and Radios use XFlightCrew. Aircraft controls go straight to X-Plane.
+device: loupedeck-live
+aircraft: A20N
+brightness: 0.7
+sim: { host: auto, port: 8086 }
+home: pfi
+
+# Shared jet layout (SPD on e5). The unindexed throttle_input asks for
+# one read-only detent for both levers, checked against AirbusFBW/THRLeverMode
+# using XFlightCrew's ToLiss STAGE2 probe. Keep thrust on the pilot's hardware.
+# Turn to dial, press to PUSH. The adjacent keys on ap perform the PULLs
+# because rustdecks has no encoder long-press. Windows are numeric even
+# when dashed on the FCU. Confirm active/armed modes on the aircraft's FMA.
+encoders:
+  e0:
+    draw: { text: LEVERS, value: AirbusFBW/throttle_input }
+  e1:
+    draw: { text: HDG, value: sim/cockpit2/autopilot/heading_dial_deg_mag_pilot, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/heading_up }
+    turn_ccw: { command: sim/autopilot/heading_down }
+    press: { command: AirbusFBW/PushHDGSel }
+  e2:
+    # Always hPa. Push returns to QNH, the STD tile on ap pulls for STD.
+    draw: { text: hPa, value: sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot, scale: 33.8639, format: "{:.0}" }
+    turn_cw: { command: sim/instruments/barometer_up }
+    turn_ccw: { command: sim/instruments/barometer_down }
+    press: { command: toliss_airbus/capt_baro_push }
+  e3:
+    draw: { text: ALT, value: sim/cockpit2/autopilot/altitude_dial_ft, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/altitude_up }
+    turn_ccw: { command: sim/autopilot/altitude_down }
+    press: { command: AirbusFBW/PushAltitude }
+  e4:
+    draw: { text: V/S, value: sim/cockpit2/autopilot/vvi_dial_fpm, format: "{:.0}" }
+    turn_cw: { command: sim/autopilot/vertical_speed_up }
+    turn_ccw: { command: sim/autopilot/vertical_speed_down }
+    press: { command: AirbusFBW/PushVSSel }  # level off
+  e5:
+    # Preserve fractional Mach values and show whole knots without a suffix.
+    draw: { text: SPD, value: sim/cockpit2/autopilot/airspeed_dial_kts_mach }
+    turn_cw: { command: sim/autopilot/airspeed_up }
+    turn_ccw: { command: sim/autopilot/airspeed_down }
+    press: { command: AirbusFBW/PushSPDSel }
+
+# b0 directory, b1 Flight. b6 goes to aircraft status, with WX on the
+# directory. The Systems directory keeps panel selection separate from actions.
+leds:
+  b0: { color: orange, press: { page: index } }
+  b1: { color: green, press: { page: pfi } }
+  b2: { color: blue, press: { page: switches_master } }
+  b3: { color: red, press: { page: ap } }
+  b4: { color: yellow, press: { page: radios } }
+  b5: { color: green, press: { page: engine } }
+  b6: { color: red, press: { page: systems } }
+  b7: { color: orange, press: { page: transponder } }
+
+pages:
+  # First seven tiles follow b1..b7. Fuel is on Engines and Systems.
+  index:
+    leds:
+      b0: { color: white }
+    keys:
+      0:  { draw: { icon: pfi, text: FLIGHT, accent: green },       press: { page: pfi } }
+      1:  { draw: { icon: switches, text: SW, accent: blue },        press: { page: switches_master } }
+      2:  { draw: { icon: autopilot, text: FCU, accent: red },       press: { page: ap } }
+      3:  { draw: { icon: radio, text: COM, accent: yellow },        press: { page: radios } }
+      4:  { draw: { icon: engine, text: ENG, accent: green },        press: { page: engine } }
+      5:  { draw: { icon: f201, text: SYS, accent: red },            press: { page: systems } }
+      6:  { draw: { icon: transponder, text: XPDR, accent: orange }, press: { page: transponder } }
+      7:  { draw: { icon: f072, text: GROUND, accent: orange },      press: { page: switches_ground } }
+      8:  { draw: { icon: f0eb, text: LIGHTS, accent: yellow },      press: { page: switches_lights } }
+      9:  { draw: { icon: icing, text: ICE, accent: cyan },          press: { page: switches_icing } }
+      10: { draw: { icon: weather, text: WX, accent: blue },          press: { page: weather } }
+      11: { draw: { icon: views, text: VIEW, accent: gray },         press: { page: views } }
+
+  # Flight shows knots, magnetic degrees, feet and ft/min across the top.
+  # Tap for Systems. Selected targets are on the strips. Tap any mode to open the FCU
+  # without operating it. A/THR is lit for armed OR active. Warnings are
+  # read-only here, acknowledged on Systems > Status. Hold either PTT to talk.
+  pfi:
+    keys:
+      0: { draw: { text: SPD, value: sim/cockpit2/gauges/indicators/airspeed_kts_pilot, format: "{:.0}", dash_below: 20 }, press: { page: systems } }
+      1: { draw: { text: HDG, value: sim/cockpit2/gauges/indicators/heading_AHARS_deg_mag_pilot, format: "{:.0}" }, press: { page: systems } }
+      2: { draw: { text: ALT, value: sim/cockpit2/gauges/indicators/altitude_ft_pilot, format: "{:.0}" }, press: { page: systems } }
+      3: { draw: { text: V/S, value: sim/cockpit2/gauges/indicators/vvi_fpm_pilot, format: "{:.0}" }, press: { page: systems } }
+      4: { draw: { text: AP1, value: AirbusFBW/AP1Engage, lit_color: green }, press: { page: ap } }
+      5: { draw: { text: AP2, value: AirbusFBW/AP2Engage, lit_color: green }, press: { page: ap } }
+      6: { draw: { text: "A/THR", value: AirbusFBW/ATHRmode, lit_color: green }, press: { page: ap } }
+      7: { draw: { text: APPR, value: AirbusFBW/APPRilluminated, lit_color: green }, press: { page: ap } }
+      8: { draw: { text: "MASTER WARN", value: AirbusFBW/MasterWarn, lit_color: red } }
+      9: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      10: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      11: { draw: { text: "MASTER CAUT", value: AirbusFBW/MasterCaut, lit_color: orange } }
+    leds:
+      b1: { color: white }
+
+  # b6 opens this panel directory. All twelve tiles only navigate.
+  # On the panels below, b6 returns here. b0 still opens the main directory.
+  systems:
+    keys:
+      0:  { draw: { text: EFIS, accent: green, icon: map }, press: { page: efis } }
+      1:  { draw: { text: F/CTL, accent: green, icon: f072 }, press: { page: flight_controls } }
+      2:  { draw: { text: ECAM, accent: green, icon: f108 }, press: { page: ecam } }
+      3:  { draw: { text: STATUS, accent: green, icon: gauge }, press: { page: status } }
+      4:  { draw: { text: ELEC, accent: blue, icon: f0e7 }, press: { page: electrical } }
+      5:  { draw: { text: AIR, accent: blue, icon: f863 }, press: { page: air } }
+      6:  { draw: { text: HYD, accent: blue, icon: f043 }, press: { page: hydraulics } }
+      7:  { draw: { text: PRESS, accent: blue, icon: f3fd }, press: { page: pressurization } }
+      8:  { draw: { text: RAMP, accent: orange, icon: f5af }, press: { page: ramp } }
+      9:  { draw: { text: DOORS, accent: orange, icon: f52b }, press: { page: doors } }
+      10: { draw: { text: PUSH, accent: orange, icon: f0d1 }, press: { page: pushback } }
+      11: { draw: { text: LIGHTS, accent: yellow, icon: f0eb }, press: { page: lighting } }
+    leds:
+      b6: { color: white }
+
+  # The source includes prop RPM, DR401 lamps and a string GPS ident.
+  # Use jet N1, the Airbus master lamps and gear lever as on the B738.
+  # One value per tile: total kg, distance to the FMGS waypoint instead
+  # of its text ID, wind on ICE, flow on FUEL. No computed endurance.
+  # FLAPS shows lever position (1 covers both 1 and 1+F). Tap to extend, long-press
+  # to retract. GEAR is lever down only.
+  status:
+    keys:
+      0: { draw: { text: VLS, value: toliss_airbus/pfdoutputs/general/VLS_value, format: "{:.0}", dash_below: 1, accent: orange } }
+      1: { draw: { text: "F SPD", value: AirbusFBW/FSpeed_Out, format: "{:.0}", dash_below: 1, accent: green } }
+      2: { draw: { text: "S SPD", value: AirbusFBW/SSpeed_Out, format: "{:.0}", dash_below: 1, accent: green } }
+      3: { draw: { text: "GRN DOT", value: AirbusFBW/GreenDotSpeed_Out, format: "{:.0}", dash_below: 1, accent: green } }
+      4: { draw: { text: "FOB KG", value: sim/flightmodel/weight/m_fuel_total, format: "{:.0}", accent: deepskyblue }, press: { page: fuel } }
+      5: { draw: { text: "WPT NM", value: AirbusFBW/WPT_Dist, format: "{:.1}", dash_below: 0, accent: "#d040d0" } }
+      6: { draw: { text: "N1 1", value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange }, press: { page: engine } }
+      7: { draw: { text: "N1 2", value: "sim/cockpit2/engine/indicators/N1_percent[1]", format: "{:.1}%", accent: orange }, press: { page: engine } }
+      8: { draw: { text: FLAPS, value: AirbusFBW/FlapLeverRatio, scale: 4, positions: [UP, "1", "2", "3", FULL], accent: green }, press: { command: sim/flight_controls/flaps_down }, long_press: { command: sim/flight_controls/flaps_up } }
+      9: { draw: { text: "MASTER WARN", value: AirbusFBW/MasterWarn, lit_color: red }, press: { command: AirbusFBW/CaptWarnPush } }
+      10: { draw: { text: "MASTER CAUT", value: AirbusFBW/MasterCaut, lit_color: orange }, press: { command: AirbusFBW/CaptCautPush } }
+      11: { draw: { text: GEAR, value: AirbusFBW/GearLever, lit_color: green }, press: { page: flight_controls } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Keep PTT on keys 9/10 across Flight, FCU and Radios. Press the top
+  # left knob or tap its strip for FCU SET. Each PULL faces its knob.
+  # A/THR lights for armed or active.
+  ap:
+    keys:
+      0:  { draw: { text: "A/THR", value: AirbusFBW/ATHRmode, lit_color: green }, press: { command: AirbusFBW/ATHRbutton } }
+      1:  { draw: { text: LOC, value: AirbusFBW/LOCilluminated, lit_color: green }, press: { command: AirbusFBW/LOCbutton } }
+      2:  { draw: { text: APPR, value: AirbusFBW/APPRilluminated, lit_color: green }, press: { command: AirbusFBW/APPRbutton } }
+      3:  { draw: { text: "PULL ALT" }, press: { command: AirbusFBW/PullAltitude } }
+      4:  { draw: { text: "PULL HDG" }, press: { command: AirbusFBW/PullHDGSel } }
+      5:  { draw: { text: AP1, value: AirbusFBW/AP1Engage, lit_color: green }, press: { command: toliss_airbus/ap1_push } }
+      6:  { draw: { text: AP2, value: AirbusFBW/AP2Engage, lit_color: green }, press: { command: toliss_airbus/ap2_push } }
+      7:  { draw: { text: "PULL V/S" }, press: { command: AirbusFBW/PullVSSel } }
+      8:  { draw: { text: STD, value: AirbusFBW/BaroStdCapt, lit_color: cyan }, press: { command: toliss_airbus/capt_baro_pull } }
+      9:  { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      10: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      11: { draw: { text: "PULL SPD" }, press: { command: AirbusFBW/PullSPDSel } }
+    encoders:
+      e0: { draw: { text: "FCU SET" }, press: { page: ap_setup } }
+    leds:
+      b3: { color: white }
+
+  # ALT STEP: tap for 100 ft, long-press for 1000 ft. The selector reads
+  # 0/1. The managed lamps show FCU dots, not the text of the FMA.
+  # Captain baro in inHg at top left, hPa at bottom left. The source's
+  # EXPEDilluminated is absent on this build, so EXPED is a plain button.
+  ap_setup:
+    keys:
+      0:  { draw: { text: "BACK FCU", accent: red }, press: { page: ap } }
+      1:  { draw: { text: "SPD/MACH", value: sim/cockpit2/autopilot/airspeed_is_mach, lit_color: cyan }, press: { command: toliss_airbus/ias_mach_button_push } }
+      2:  { draw: { text: "TRK/FPA", value: AirbusFBW/HDGTRKmode, lit_color: cyan }, press: { command: toliss_airbus/hdgtrk_button_push } }
+      3:  { draw: { text: "ALT STEP", value: AirbusFBW/ALT100_1000, positions: ["100 ft", "1000 ft"] }, press: { set-dataref: AirbusFBW/ALT100_1000, value: 0 }, long_press: { set-dataref: AirbusFBW/ALT100_1000, value: 1 } }
+      4:  { draw: { text: "FD 1", value: AirbusFBW/FD1Engage, lit_color: green }, press: { command: toliss_airbus/fd1_push } }
+      5:  { draw: { text: "FD 2", value: AirbusFBW/FD2Engage, lit_color: green }, press: { command: toliss_airbus/fd2_push } }
+      6:  { draw: { text: LS, value: AirbusFBW/ILSonCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptLSButtonPush } }
+      7:  { draw: { text: "METRIC ALT" }, press: { command: toliss_airbus/metric_alt_button_push } }
+      8:  { draw: { text: EXPED }, press: { command: AirbusFBW/EXPEDbutton } }
+      9:  { draw: { text: "SPD MGD", value: AirbusFBW/SPDmanaged, lit_color: green } }
+      10: { draw: { text: "HDG MGD", value: AirbusFBW/HDGmanaged, lit_color: green } }
+      11: { draw: { text: "ALT MGD", value: AirbusFBW/ALTmanaged, lit_color: green } }
+    encoders:
+      e0: { draw: { text: inHg, value: sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot, format: "{:.2}" } }
+    leds:
+      b3: { color: white, press: { page: ap } }
+
+  # Batteries and APU. START lights at AVAIL. Allow the APU inlet flap
+  # time to open after MASTER before tapping START. ADIRU selectors in
+  # overhead order 1/3/2: tap up, long-press down (0 OFF, 1 NAV, 2 ATT).
+  switches_master:
+    keys:
+      0: { draw: { text: "BAT 1", value: "AirbusFBW/BatOHPArray[0]", lit_color: deepskyblue }, press: { on: toliss_airbus/eleccommands/Bat1On, off: toliss_airbus/eleccommands/Bat1Off } }
+      1: { draw: { text: "BAT 2", value: "AirbusFBW/BatOHPArray[1]", lit_color: deepskyblue }, press: { on: toliss_airbus/eleccommands/Bat2On, off: toliss_airbus/eleccommands/Bat2Off } }
+      2: { draw: { text: "APU MASTER", value: AirbusFBW/APUMaster, lit_color: deepskyblue }, press: { on: toliss_airbus/apucommands/MasterOn, off: toliss_airbus/apucommands/MasterOff } }
+      3: { draw: { text: "APU START", value: AirbusFBW/APUAvail, lit_color: green }, press: { command: toliss_airbus/apucommands/StarterOn } }
+      4: { draw: { text: "APU BLEED", value: AirbusFBW/APUBleedSwitch, lit_color: deepskyblue }, press: { on: toliss_airbus/apucommands/BleedOn, off: toliss_airbus/apucommands/BleedOff } }
+      5: { draw: { text: "IR 1", value: "AirbusFBW/ADIRUSwitchArray[0]", positions: ["OFF", NAV, ATT] }, press: { command: toliss_airbus/adirucommands/ADIRU1SwitchUp }, long_press: { command: toliss_airbus/adirucommands/ADIRU1SwitchDown } }
+      6: { draw: { text: "IR 3", value: "AirbusFBW/ADIRUSwitchArray[2]", positions: ["OFF", NAV, ATT] }, press: { command: toliss_airbus/adirucommands/ADIRU3SwitchUp }, long_press: { command: toliss_airbus/adirucommands/ADIRU3SwitchDown } }
+      7: { draw: { text: "IR 2", value: "AirbusFBW/ADIRUSwitchArray[1]", positions: ["OFF", NAV, ATT] }, press: { command: toliss_airbus/adirucommands/ADIRU2SwitchUp }, long_press: { command: toliss_airbus/adirucommands/ADIRU2SwitchDown } }
+      8: { draw: { text: SYSTEMS, accent: red }, press: { page: systems } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white }
+
+  # Switch positions, even when the lights have no power. Tap up, long
+  # down. LAND 0/1/2 = retract/off/on, NOSE off/taxi/TO, STROBE off/auto/on.
+  # NAV selects light set 1 or 2. Read the NO SMOKING switch itself,
+  # since AirbusFBW/NoSmokingSignsOn can light in both AUTO and ON.
+  switches_lights:
+    keys:
+      0: { draw: { text: "LAND L", value: "AirbusFBW/OHPLightSwitches[4]", positions: [RETRACT, "OFF", "ON"] }, press: { command: toliss_airbus/lightcommands/LLandLightUp }, long_press: { command: toliss_airbus/lightcommands/LLandLightDown } }
+      1: { draw: { text: "LAND R", value: "AirbusFBW/OHPLightSwitches[5]", positions: [RETRACT, "OFF", "ON"] }, press: { command: toliss_airbus/lightcommands/RLandLightUp }, long_press: { command: toliss_airbus/lightcommands/RLandLightDown } }
+      2: { draw: { text: NOSE, value: "AirbusFBW/OHPLightSwitches[3]", positions: ["OFF", TAXI, "T.O."] }, press: { command: toliss_airbus/lightcommands/NoseLightUp }, long_press: { command: toliss_airbus/lightcommands/NoseLightDown } }
+      3: { draw: { text: NAV, value: "AirbusFBW/OHPLightSwitches[2]", positions: ["OFF", "SET 1", "SET 2"] }, press: { command: toliss_airbus/lightcommands/NavLightUp }, long_press: { command: toliss_airbus/lightcommands/NavLightDown } }
+      4: { draw: { text: STROBE, value: "AirbusFBW/OHPLightSwitches[7]", positions: ["OFF", AUTO, "ON"] }, press: { command: toliss_airbus/lightcommands/StrobeLightUp }, long_press: { command: toliss_airbus/lightcommands/StrobeLightDown } }
+      5: { draw: { text: BEACON, value: "AirbusFBW/OHPLightSwitches[0]", lit_color: deepskyblue }, press: { on: toliss_airbus/lightcommands/BeaconOn, off: toliss_airbus/lightcommands/BeaconOff } }
+      6: { draw: { text: "SEAT BELTS", value: AirbusFBW/SeatBeltSignsOn, lit_color: deepskyblue }, press: { on: toliss_airbus/lightcommands/FSBSignOn, off: toliss_airbus/lightcommands/FSBSignOff } }
+      7: { draw: { text: "NO SMOKING", value: ckpt/oh/nosmoking/anim, positions: ["OFF", AUTO, "ON"] }, press: { command: toliss_airbus/lightcommands/NSSignUp }, long_press: { command: toliss_airbus/lightcommands/NSSignDown } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: "MORE LT", accent: yellow }, press: { page: lighting } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Switch indications only. PROBE shows manual ON (dark = AUTO).
+  switches_icing:
+    keys:
+      0: { draw: { text: "WING A/I", value: AirbusFBW/WAISwitch, lit_color: deepskyblue }, press: { on: toliss_airbus/antiicecommands/WingOn, off: toliss_airbus/antiicecommands/WingOff } }
+      1: { draw: { text: "ENG 1 A/I", value: AirbusFBW/ENG1AISwitch, lit_color: deepskyblue }, press: { on: toliss_airbus/antiicecommands/ENG1On, off: toliss_airbus/antiicecommands/ENG1Off } }
+      2: { draw: { text: "ENG 2 A/I", value: AirbusFBW/ENG2AISwitch, lit_color: deepskyblue }, press: { on: toliss_airbus/antiicecommands/ENG2On, off: toliss_airbus/antiicecommands/ENG2Off } }
+      3: { draw: { text: "PROBE ON", value: AirbusFBW/ProbeHeatSwitch, lit_color: deepskyblue } }
+      4: { draw: { text: OAT, value: sim/cockpit2/temperature/outside_air_temp_degc, format: "{:.0}°C" } }
+      5: { draw: { text: WIND, value: sim/cockpit2/gauges/indicators/wind_speed_kts, format: "{:.0} kt" } }
+      6: { draw: { text: WDIR, value: sim/cockpit2/gauges/indicators/wind_heading_deg_mag, format: "{:.0}°" } }
+      7: { draw: { text: WX, accent: blue }, press: { page: weather } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: AIR, accent: blue }, press: { page: air } }
+      11: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Takeoff speeds from PERF TO. CONFIG presses the test, read the memo
+  # on ECAM (text). Autobrakes use ToLiss pushbuttons and their own lamps.
+  switches_ground:
+    keys:
+      0: { draw: { text: V1, value: toliss_airbus/performance/V1, format: "{:.0}", dash_below: 1, accent: green } }
+      1: { draw: { text: VR, value: toliss_airbus/performance/VR, format: "{:.0}", dash_below: 1, accent: green } }
+      2: { draw: { text: V2, value: toliss_airbus/performance/V2, format: "{:.0}", dash_below: 1, accent: green } }
+      3: { draw: { text: "TO CONFIG" }, press: { command: AirbusFBW/TOConfigPress } }
+      4: { draw: { text: "BRK LO", value: AirbusFBW/AutoBrkLo, lit_color: deepskyblue }, press: { command: AirbusFBW/AbrkLo } }
+      5: { draw: { text: "BRK MED", value: AirbusFBW/AutoBrkMed, lit_color: deepskyblue }, press: { command: AirbusFBW/AbrkMed } }
+      6: { draw: { text: "BRK MAX", value: AirbusFBW/AutoBrkMax, lit_color: deepskyblue }, press: { command: AirbusFBW/AbrkMax } }
+      7: { draw: { text: "PARK BRK", value: AirbusFBW/ParkBrake, lit_color: red }, press: { command: toliss_airbus/park_brake_toggle } }
+      8: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9: { draw: { text: LIGHTS, accent: yellow }, press: { page: switches_lights } }
+      10: { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      11: { draw: { text: RAMP, accent: orange }, press: { page: ramp } }
+    leds:
+      b2: { color: white, press: { page: switches_master } }
+
+  # Engine 1/2 pairs. Stock EGT and oil pressure can disagree with ECAM.
+  # ENG MODE tap IGN/START (2), long-press NORM (1). Each master has a
+  # separate ON tap and OFF long-press, so a second tap cannot cut fuel.
+  engine:
+    keys:
+      0: { draw: { text: "N1 1", value: "sim/cockpit2/engine/indicators/N1_percent[0]", format: "{:.1}%", accent: orange } }
+      1: { draw: { text: "N1 2", value: "sim/cockpit2/engine/indicators/N1_percent[1]", format: "{:.1}%", accent: orange } }
+      2: { draw: { text: "EGT 1", value: "AirbusFBW/ENGEGTArray[0]", format: "{:.0}°C", accent: orange } }
+      3: { draw: { text: "EGT 2", value: "AirbusFBW/ENGEGTArray[1]", format: "{:.0}°C", accent: orange } }
+      4: { draw: { text: "N2 1", value: "sim/cockpit2/engine/indicators/N2_percent[0]", format: "{:.1}%", accent: orange } }
+      5: { draw: { text: "N2 2", value: "sim/cockpit2/engine/indicators/N2_percent[1]", format: "{:.1}%", accent: orange } }
+      6: { draw: { text: "OIL P 1", value: "AirbusFBW/ENGOilPressArray[0]", format: "{:.0} psi", accent: orange } }
+      7: { draw: { text: "OIL P 2", value: "AirbusFBW/ENGOilPressArray[1]", format: "{:.0} psi", accent: orange } }
+      8: { draw: { text: "ENG MODE", value: AirbusFBW/ENGModeSwitch, positions: [CRANK, NORM, "IGN/START"] }, press: { command: toliss_airbus/engcommands/EngineModeSwitchToStart }, long_press: { command: toliss_airbus/engcommands/EngineModeSwitchToNorm } }
+      9: { draw: { text: FUEL, accent: deepskyblue }, press: { page: fuel } }
+      10: { draw: { text: "MASTER 1", value: AirbusFBW/ENG1MasterSwitch, lit_color: deepskyblue }, press: { command: toliss_airbus/engcommands/Master1On }, long_press: { command: toliss_airbus/engcommands/Master1Off } }
+      11: { draw: { text: "MASTER 2", value: AirbusFBW/ENG2MasterSwitch, lit_color: deepskyblue }, press: { command: toliss_airbus/engcommands/Master2On }, long_press: { command: toliss_airbus/engcommands/Master2Off } }
+    leds:
+      b5: { color: white }
+
+  # Total fuel (kg) and flows (kg/s to kg/h). Overhead switches in L/C/R
+  # columns. Tap ON, long-press OFF. R2 can report 3 when on. These are
+  # switch readbacks, not pump pressure or fault lamps.
+  fuel:
+    keys:
+      0: { draw: { text: "FOB KG", value: sim/flightmodel/weight/m_fuel_total, format: "{:.0}", accent: deepskyblue } }
+      1: { draw: { text: "FF 1 KG/H", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[0]", scale: 3600, format: "{:.0}", accent: orange } }
+      2: { draw: { text: "FF 2 KG/H", value: "sim/cockpit2/engine/indicators/fuel_flow_kg_sec[1]", scale: 3600, format: "{:.0}", accent: orange } }
+      3: { draw: { text: ENGINE, accent: green }, press: { page: engine } }
+      4: { draw: { text: "L 1", value: "AirbusFBW/FuelPumpOHPArray[0]", lit_color: deepskyblue }, press: { command: toliss_airbus/fuelcommands/PumpLWing1On }, long_press: { command: toliss_airbus/fuelcommands/PumpLWing1Off } }
+      5: { draw: { text: "CTR L", value: "AirbusFBW/FuelPumpOHPArray[2]", lit_color: deepskyblue }, press: { command: toliss_airbus/fuelcommands/PumpLCenterOn }, long_press: { command: toliss_airbus/fuelcommands/PumpLCenterOff } }
+      6: { draw: { text: "R 1", value: "AirbusFBW/FuelPumpOHPArray[4]", lit_color: deepskyblue }, press: { command: toliss_airbus/fuelcommands/PumpRWing1On }, long_press: { command: toliss_airbus/fuelcommands/PumpRWing1Off } }
+      7: { draw: { text: "APU AVAIL", value: AirbusFBW/APUAvail, lit_color: green } }
+      8: { draw: { text: "L 2", value: "AirbusFBW/FuelPumpOHPArray[1]", lit_color: deepskyblue }, press: { command: toliss_airbus/fuelcommands/PumpLWing2On }, long_press: { command: toliss_airbus/fuelcommands/PumpLWing2Off } }
+      9: { draw: { text: "CTR R", value: "AirbusFBW/FuelPumpOHPArray[3]", lit_color: deepskyblue }, press: { command: toliss_airbus/fuelcommands/PumpRCenterOn }, long_press: { command: toliss_airbus/fuelcommands/PumpRCenterOff } }
+      10: { draw: { text: "R 2", value: "AirbusFBW/FuelPumpOHPArray[5]", lit_color: deepskyblue }, press: { command: toliss_airbus/fuelcommands/PumpRWing2On }, long_press: { command: toliss_airbus/fuelcommands/PumpRWing2Off } }
+      11: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+    leds:
+      b5: { color: white, press: { page: engine } }
+
+  # Deck-native radios. Tap to swap, knob push or side touch changes step.
+  # Long COM press loads 121.500 into standby. The FMGS may retune NAV.
+  # ADF uses whole kHz, so only its side marker shows the step (two low
+  # or two high digits). CRS is the source's HSI course, not an FMGS input.
+  # The copilot/ATC push-to-talk and panel keys are optional XFlightCrew controls.
+  radios:
+    keys:
+      0: { draw: { standby: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com1_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e0, press: { command: sim/radios/com1_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com1_standby_frequency_hz_833, value: 121500 } }
+      1: { draw: { text: "XFC PANEL" }, press: { command: xcopilot/toggle_panel } }
+      3: { draw: { standby: sim/cockpit2/radios/actuators/nav1_standby_frequency_hz, value: sim/cockpit2/radios/actuators/nav1_frequency_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e3, press: { command: sim/radios/nav1_standy_flip } }
+      4: { draw: { standby: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: sim/cockpit2/radios/actuators/com2_frequency_hz_833, scale: 0.001, format: "{:.3}", accent: yellow }, tune: e1, press: { command: sim/radios/com2_standy_flip }, long_press: { set-dataref: sim/cockpit2/radios/actuators/com2_standby_frequency_hz_833, value: 121500 } }
+      7: { draw: { standby: sim/cockpit2/radios/actuators/nav2_standby_frequency_hz, value: sim/cockpit2/radios/actuators/nav2_frequency_hz, scale: 0.01, format: "{:.2}", accent: yellow }, tune: e4, press: { command: sim/radios/nav2_standy_flip } }
+      8: { draw: { standby: sim/cockpit/radios/adf1_stdby_freq_hz, value: sim/cockpit/radios/adf1_freq_hz, format: "{:.0}", accent: yellow }, press: { command: sim/radios/adf1_standy_flip } }
+      9: { draw: { text: "PTT COP", value: xcopilot/ptt_active, lit_color: deepskyblue }, hold: { command: xcopilot/ptt } }
+      10: { draw: { text: "PTT ATC", value: xcopilot/radio_ptt_active, lit_color: orange }, hold: { command: xcopilot/radio_ptt } }
+      11: { draw: { text: SQUAWK, accent: orange }, press: { page: squawk } }
+    leds:
+      b4: { color: white }
+    encoders:
+      e0:
+        draw: { text: COM1 }
+        turn_cw: { command: sim/radios/stby_com1_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com1_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com1_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com1_coarse_down_833 }
+      e1:
+        draw: { text: COM2 }
+        turn_cw: { command: sim/radios/stby_com2_fine_up_833 }
+        turn_ccw: { command: sim/radios/stby_com2_fine_down_833 }
+        turn_cw_coarse: { command: sim/radios/stby_com2_coarse_up_833 }
+        turn_ccw_coarse: { command: sim/radios/stby_com2_coarse_down_833 }
+      e2:
+        draw: { text: ADF }
+        turn_cw: { command: sim/radios/stby_adf1_ones_tens_up }
+        turn_ccw: { command: sim/radios/stby_adf1_ones_tens_down }
+        turn_cw_coarse: { command: sim/radios/stby_adf1_hundreds_thous_up }
+        turn_ccw_coarse: { command: sim/radios/stby_adf1_hundreds_thous_down }
+      e3:
+        draw: { text: NAV1 }
+        turn_cw: { command: sim/radios/stby_nav1_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav1_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav1_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav1_coarse_down }
+      e4:
+        draw: { text: NAV2 }
+        turn_cw: { command: sim/radios/stby_nav2_fine_up }
+        turn_ccw: { command: sim/radios/stby_nav2_fine_down }
+        turn_cw_coarse: { command: sim/radios/stby_nav2_coarse_up }
+        turn_ccw_coarse: { command: sim/radios/stby_nav2_coarse_down }
+      e5:
+        draw: { text: CRS, value: sim/cockpit2/radios/actuators/hsi_obs_deg_mag_pilot, format: "{:.0}" }
+        turn_cw: { command: sim/radios/obs_HSI_up }
+        turn_ccw: { command: sim/radios/obs_HSI_down }
+        press: { command: sim/radios/obs_HSI_direct }
+
+  # The ToLiss box ignores a stock code write. Read its four wheels in
+  # display order, keeping leading zeroes. Tap a digit or CODE for entry.
+  # XPDRPower is the five-position TCAS selector. MODE reads the aircraft
+  # even if a selection was made off the deck.
+  transponder:
+    keys:
+      0: { draw: { text: SQK, value: AirbusFBW/XPDR4, accent: orange }, press: { page: squawk } }
+      1: { draw: { text: SQK, value: AirbusFBW/XPDR3, accent: orange }, press: { page: squawk } }
+      2: { draw: { text: SQK, value: AirbusFBW/XPDR2, accent: orange }, press: { page: squawk } }
+      3: { draw: { text: SQK, value: AirbusFBW/XPDR1, accent: orange }, press: { page: squawk } }
+      4: { draw: { text: "STBY" }, press: { set-dataref: AirbusFBW/XPDRPower, value: 0 } }
+      5: { draw: { text: "XPDR" }, press: { set-dataref: AirbusFBW/XPDRPower, value: 2 } }
+      6: { draw: { text: "TA ONLY" }, press: { set-dataref: AirbusFBW/XPDRPower, value: 3 } }
+      7: { draw: { text: "TA/RA" }, press: { set-dataref: AirbusFBW/XPDRPower, value: 4 } }
+      8: { draw: { text: IDENT, value: sim/cockpit/radios/transponder_id, lit_color: yellow }, press: { command: sim/transponder/transponder_ident } }
+      9: { draw: { text: "ALT OFF" }, press: { set-dataref: AirbusFBW/XPDRPower, value: 1 } }
+      10: { draw: { text: CODE, accent: orange }, press: { page: squawk } }
+      11: { draw: { text: MODE, value: AirbusFBW/XPDRPower, positions: [STBY, "ALT OFF", XPDR, "TA ONLY", "TA/RA"] } }
+    leds:
+      b7: { color: white }
+
+  # Use the aircraft's keypad commands. Upper left knob push clears,
+  # upper right or b7 returns. Suppress inherited FCU turns on this page.
+  squawk:
+    keys:
+      0: { draw: { text: SQK, value: AirbusFBW/XPDR4, accent: orange } }
+      1: { draw: { text: SQK, value: AirbusFBW/XPDR3, accent: orange } }
+      2: { draw: { text: SQK, value: AirbusFBW/XPDR2, accent: orange } }
+      3: { draw: { text: SQK, value: AirbusFBW/XPDR1, accent: orange } }
+      4: { draw: { text: "0" }, press: { command: AirbusFBW/ATCCodeKey0 } }
+      5: { draw: { text: "1" }, press: { command: AirbusFBW/ATCCodeKey1 } }
+      6: { draw: { text: "2" }, press: { command: AirbusFBW/ATCCodeKey2 } }
+      7: { draw: { text: "3" }, press: { command: AirbusFBW/ATCCodeKey3 } }
+      8: { draw: { text: "4" }, press: { command: AirbusFBW/ATCCodeKey4 } }
+      9: { draw: { text: "5" }, press: { command: AirbusFBW/ATCCodeKey5 } }
+      10: { draw: { text: "6" }, press: { command: AirbusFBW/ATCCodeKey6 } }
+      11: { draw: { text: "7" }, press: { command: AirbusFBW/ATCCodeKey7 } }
+    encoders:
+      e0: { draw: { text: CLR }, press: { command: AirbusFBW/ATCCodeKeyCLR } }
+      e1: {}
+      e2: {}
+      e3: { draw: { text: BACK }, press: { page: transponder } }
+      e4: {}
+      e5: {}
+    leds:
+      b7: { color: white, press: { page: transponder } }
+
+  # Source weather layers reduced to coverage. Pressure in inHg and hPa.
+  weather:
+    keys:
+      0: { draw: { text: WDIR, value: "sim/weather/region/wind_direction_degt[0]", format: "{:.0}°" } }
+      1: { draw: { text: WSPD, value: "sim/weather/region/wind_speed_msc[0]", scale: 1.944, format: "{:.0} kt" } }   # m/s -> kts
+      2: { draw: { text: TEMP, value: "sim/weather/region/temperatures_aloft_deg_c[0]", format: "{:.0}°" } }
+      3: { draw: { text: "CLD 3", value: "sim/weather/region/cloud_coverage_percent[2]", scale: 100.0, format: "{:.0}%" } }
+      4: { draw: { text: VIS, value: sim/weather/region/visibility_reported_sm, format: "{:.0} sm" } }
+      5: { draw: { text: DEW, value: "sim/weather/region/dewpoint_deg_c[0]", format: "{:.0}°" } }
+      6: { draw: { text: TROPO, value: sim/weather/region/tropo_alt_m, scale: 3.28084, format: "{:.0} ft" } }   # m -> ft
+      7: { draw: { text: "CLD 2", value: "sim/weather/region/cloud_coverage_percent[1]", scale: 100.0, format: "{:.0}%" } }
+      8: { draw: { text: QNH, value: sim/weather/region/qnh_pas, scale: 0.0002953, format: "{:.2}" } }   # Pa -> inHg
+      9: { draw: { text: "QNH hPa", value: sim/weather/region/qnh_pas, scale: 0.01, format: "{:.0}" } }   # Pa -> hPa
+      10: { draw: { text: TRTMP, value: sim/weather/region/tropo_temp_c, format: "{:.0}°" } }
+      11: { draw: { text: "CLD 1", value: "sim/weather/region/cloud_coverage_percent[0]", scale: 100.0, format: "{:.0}%" } }
+
+  # Quick looks 0..7: tap recall, long-press store. The bottom row uses
+  # XFlightCrew's three ToLiss cockpit views plus the source chase camera.
+  views:
+    keys:
+      0: { draw: { text: "LOOK 0" }, press: { command: sim/view/quick_look_0 }, long_press: { command: sim/view/quick_look_0_mem } }
+      1: { draw: { text: "LOOK 1" }, press: { command: sim/view/quick_look_1 }, long_press: { command: sim/view/quick_look_1_mem } }
+      2: { draw: { text: "LOOK 2" }, press: { command: sim/view/quick_look_2 }, long_press: { command: sim/view/quick_look_2_mem } }
+      3: { draw: { text: "LOOK 3" }, press: { command: sim/view/quick_look_3 }, long_press: { command: sim/view/quick_look_3_mem } }
+      4: { draw: { text: "LOOK 4" }, press: { command: sim/view/quick_look_4 }, long_press: { command: sim/view/quick_look_4_mem } }
+      5: { draw: { text: "LOOK 5" }, press: { command: sim/view/quick_look_5 }, long_press: { command: sim/view/quick_look_5_mem } }
+      6: { draw: { text: "LOOK 6" }, press: { command: sim/view/quick_look_6 }, long_press: { command: sim/view/quick_look_6_mem } }
+      7: { draw: { text: "LOOK 7" }, press: { command: sim/view/quick_look_7 }, long_press: { command: sim/view/quick_look_7_mem } }
+      8: { draw: { text: STRAIGHT }, press: { command: toliss_airbus/3d_cockpit_commands/view_3D_straight } }
+      9: { draw: { text: OVERHEAD }, press: { command: toliss_airbus/3d_cockpit_commands/view_3D_overhead_panel } }
+      10: { draw: { text: PEDESTAL }, press: { command: toliss_airbus/3d_cockpit_commands/view_3D_pedestal_fwd } }
+      11: { draw: { text: CHASE }, press: { command: sim/view/chase } }
+
+  # Captain EFIS. Top knobs select ND mode and range (NM). Middle knobs
+  # adjust display brightness. Range values are selector stops, not miles.
+  efis:
+    keys:
+      0:  { draw: { text: CSTR, value: AirbusFBW/NDShowCSTRCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptCstrPushButton } }
+      1:  { draw: { text: WPT, value: AirbusFBW/NDShowWPTCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptWptPushButton } }
+      2:  { draw: { text: "VOR.D", value: AirbusFBW/NDShowVORDCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptVorDPushButton } }
+      3:  { draw: { text: NDB, value: AirbusFBW/NDShowNDBCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptNdbPushButton } }
+      4:  { draw: { text: ARPT, value: AirbusFBW/NDShowARPTCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptArptPushButton } }
+      5:  { draw: { text: LS, value: AirbusFBW/ILSonCapt, lit_color: green }, press: { command: toliss_airbus/dispcommands/CaptLSButtonPush } }
+      6:  { draw: { text: TERR, value: AirbusFBW/TerrainSelectedND1, lit_color: green }, press: { command: toliss_airbus/dispcommands/TerrOnND1Toggle } }
+      7:  { draw: { text: RADAR, accent: cyan }, press: { page: radar } }
+      8:  { draw: { text: "PFD POP" }, press: { command: AirbusFBW/PopUpPFD1 } }
+      9:  { draw: { text: "ND POP" }, press: { command: AirbusFBW/PopUpND1 } }
+      10: { draw: { text: DISPLAYS, accent: yellow }, press: { page: displays } }
+      11: { draw: { text: FCU, accent: red }, press: { page: ap } }
+    encoders:
+      e0: { draw: { text: MODE, value: AirbusFBW/NDmodeCapt, positions: [LS, VOR, NAV, ARC, PLAN] }, adjust: { min: 0, max: 4, step: 1 } }
+      e1: { draw: { text: PFD, value: "AirbusFBW/DUBrightness[0]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e2: { draw: { text: BARO }, press: { page: ap_setup } }
+      e3: { draw: { text: NM, value: AirbusFBW/NDrangeCapt, positions: ["10", "20", "40", "80", "160", "320"] }, adjust: { min: 0, max: 5, step: 1 } }
+      e4: { draw: { text: ND, value: "AirbusFBW/DUBrightness[1]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e5: { draw: { text: WX, value: AirbusFBW/WXAlphaND1, scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # The SYS buttons step the ToLiss radar selector. WX ON shows the
+  # captain ND overlay, not a guessed index on the radar selector.
+  radar:
+    keys:
+      0:  { draw: { text: "SYS LEFT" }, press: { command: toliss_airbus/WXRadarSwitchLeft } }
+      1:  { draw: { text: "WX ON", value: AirbusFBW/WXRonND1, lit_color: green } }
+      2:  { draw: { text: "SYS RIGHT" }, press: { command: toliss_airbus/WXRadarSwitchRight } }
+      3:  { draw: { text: TERR, value: AirbusFBW/TerrainSelectedND1, lit_color: green }, press: { command: toliss_airbus/dispcommands/TerrOnND1Toggle } }
+      4:  { draw: { text: PWS, value: AirbusFBW/WXSwitchPWS, positions: ["OFF", AUTO] }, press: { set-dataref: AirbusFBW/WXSwitchPWS, value: 1 }, long_press: { set-dataref: AirbusFBW/WXSwitchPWS, value: 0 } }
+      5:  { draw: { text: TILT, value: AirbusFBW/WXRadarTilt, format: "{:.1}" } }
+      6:  { draw: { text: GAIN, value: AirbusFBW/WXRadarGain, format: "{:.1}" } }
+      7:  { draw: { text: "WX BRT", value: AirbusFBW/WXAlphaND1, scale: 100, format: "{:.0}%" } }
+      8:  { draw: { text: EFIS, accent: green }, press: { page: efis } }
+      9:  { draw: { text: WEATHER, accent: blue }, press: { page: weather } }
+      10: { draw: { text: DISPLAYS, accent: yellow }, press: { page: displays } }
+      11: { draw: { text: "ND POP" }, press: { command: AirbusFBW/PopUpND1 } }
+    encoders:
+      e0: {}
+      e1: {}
+      e2: { draw: { text: EFIS }, press: { page: efis } }
+      e3: { draw: { text: WX, value: AirbusFBW/WXAlphaND1, scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e4: { draw: { text: ND, value: "AirbusFBW/DUBrightness[1]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e5: {}
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Gear UP/DOWN and full speedbrake require a long press. The gear
+  # readout is the handle. XFlightCrew speedbrake scale: -0.5 armed,
+  # 0 stowed, 0.5 half, 1 full. Hold the trim keys while moving the THS.
+  # The stock stabilizer angle is negative nose-up. Display UP positive.
+  flight_controls:
+    keys:
+      0:  { draw: { text: "GEAR DN" }, long_press: { command: sim/flight_controls/landing_gear_down } }
+      1:  { draw: { text: HANDLE, value: AirbusFBW/GearLever, positions: [UP, DOWN] } }
+      2:  { draw: { text: "GEAR UP" }, long_press: { command: sim/flight_controls/landing_gear_up } }
+      3:  { draw: { text: FLAPS, value: AirbusFBW/FlapLeverRatio, scale: 4, positions: [UP, "1", "2", "3", FULL] }, press: { command: sim/flight_controls/flaps_down }, long_press: { command: sim/flight_controls/flaps_up } }
+      4:  { draw: { text: ARM, value: sim/cockpit2/controls/speedbrake_ratio, scale: -2, lit_color: green }, press: { set-dataref: sim/cockpit2/controls/speedbrake_ratio, value: -0.5 } }
+      5:  { draw: { text: STOW }, press: { set-dataref: sim/cockpit2/controls/speedbrake_ratio, value: 0 } }
+      6:  { draw: { text: HALF }, press: { set-dataref: sim/cockpit2/controls/speedbrake_ratio, value: 0.5 } }
+      7:  { draw: { text: FULL }, long_press: { set-dataref: sim/cockpit2/controls/speedbrake_ratio, value: 1 } }
+      8:  { draw: { text: "TRIM UP" }, hold: { command: sim/flight_controls/pitch_trim_up } }
+      9:  { draw: { text: "THS UP", value: sim/flightmodel2/controls/stabilizer_deflection_degrees, format: "{:.2}", scale: -1 } }
+      10: { draw: { text: "TRIM DN" }, hold: { command: sim/flight_controls/pitch_trim_down } }
+      11: { draw: { text: "SPD BRK", value: sim/cockpit2/controls/speedbrake_ratio, format: "{:.0}%", scale: 100, dash_below: 0 } }
+    encoders:
+      e0: { draw: { text: STATUS }, press: { page: status } }
+      e1: {}
+      e2: { draw: { text: F/CTL }, press: { command: AirbusFBW/ECP/SelectFlightControlPage } }
+      e3: { draw: { text: BRAKES }, press: { page: switches_ground } }
+      e4: { draw: { text: SPLR, value: AirbusFBW/SpdBrakeDeployed, positions: [IN, OUT] } }
+      e5: { draw: { text: ECAM }, press: { page: ecam } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # ECP page keys and selected-page lamps. MORE opens ALL and alerts.
+  # Push the side knobs or touch the strips for CLR, recall and pop-ups.
+  # CLR acts on ECAM, separate from master warning/caution acknowledgement.
+  ecam:
+    keys:
+      0:  { draw: { text: ENG, value: AirbusFBW/SDENG, lit_color: green }, press: { command: AirbusFBW/ECP/SelectEnginePage } }
+      1:  { draw: { text: BLEED, value: AirbusFBW/SDBLEED, lit_color: green }, press: { command: AirbusFBW/ECP/SelectBleedPage } }
+      2:  { draw: { text: PRESS, value: AirbusFBW/SDPRESS, lit_color: green }, press: { command: AirbusFBW/ECP/SelectPressPage } }
+      3:  { draw: { text: ELEC, value: AirbusFBW/SDELEC, lit_color: green }, press: { command: AirbusFBW/ECP/SelectElecACPage } }
+      4:  { draw: { text: HYD, value: AirbusFBW/SDHYD, lit_color: green }, press: { command: AirbusFBW/ECP/SelectHydraulicPage } }
+      5:  { draw: { text: FUEL, value: AirbusFBW/SDFUEL, lit_color: green }, press: { command: AirbusFBW/ECP/SelectFuelPage } }
+      6:  { draw: { text: APU, value: AirbusFBW/SDAPU, lit_color: green }, press: { command: AirbusFBW/ECP/SelectAPUPage } }
+      7:  { draw: { text: COND, value: AirbusFBW/SDCOND, lit_color: green }, press: { command: AirbusFBW/ECP/SelectConditioningPage } }
+      8:  { draw: { text: DOOR, value: AirbusFBW/SDDOOR, lit_color: green }, press: { command: AirbusFBW/ECP/SelectDoorOxyPage } }
+      9:  { draw: { text: WHEEL, value: AirbusFBW/SDWHEEL, lit_color: green }, press: { command: AirbusFBW/ECP/SelectWheelPage } }
+      10: { draw: { text: F/CTL, value: AirbusFBW/SDFCTL, lit_color: green }, press: { command: AirbusFBW/ECP/SelectFlightControlPage } }
+      11: { draw: { text: STS, value: AirbusFBW/SDSTATUS, lit_color: green }, press: { command: AirbusFBW/ECP/SelectStatusPage } }
+    encoders:
+      e0: { draw: { text: E/WD }, press: { command: AirbusFBW/PopUpEWD } }
+      e1: { draw: { text: "CLR L" }, press: { command: AirbusFBW/ECP/CaptainClear } }
+      e2: { draw: { text: RCL }, press: { command: AirbusFBW/ECAMRecall } }
+      e3: { draw: { text: "SD POP" }, press: { command: AirbusFBW/PopUpSD } }
+      e4: { draw: { text: "CLR R" }, press: { command: AirbusFBW/ECP/CopilotClear } }
+      e5: { draw: { text: MORE }, press: { page: ecam_more } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # ALL cycles only while held. MASTER keys acknowledge the corresponding alert.
+  ecam_more:
+    keys:
+      0:  { draw: { text: ALL }, hold: { command: AirbusFBW/ECAMAll } }
+      1:  { draw: { text: RCL }, press: { command: AirbusFBW/ECAMRecall } }
+      2:  { draw: { text: "CLR L" }, press: { command: AirbusFBW/ECP/CaptainClear } }
+      3:  { draw: { text: "CLR R" }, press: { command: AirbusFBW/ECP/CopilotClear } }
+      4:  { draw: { text: "E/WD POP" }, press: { command: AirbusFBW/PopUpEWD } }
+      5:  { draw: { text: "SD POP" }, press: { command: AirbusFBW/PopUpSD } }
+      6:  { draw: { text: "MASTER WARN", value: AirbusFBW/MasterWarn, lit_color: red }, press: { command: AirbusFBW/CaptWarnPush } }
+      7:  { draw: { text: "MASTER CAUT", value: AirbusFBW/MasterCaut, lit_color: orange }, press: { command: AirbusFBW/CaptCautPush } }
+      8:  { draw: { text: ECAM, accent: red }, press: { page: ecam } }
+      9:  { draw: { text: STATUS, accent: green }, press: { page: status } }
+      10: { draw: { text: DISPLAYS, accent: yellow }, press: { page: displays } }
+      11: { draw: { text: F/CTL, accent: green }, press: { page: flight_controls } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # cockpitdecks overhead-elec: the GEN switches are separate from the
+  # fault lights. Tap ON, long OFF. APU GEN is indication only. EXT PWR
+  # selects the connected source. Long-press GPU CART to toggle the plug.
+  electrical:
+    keys:
+      0:  { draw: { text: "GEN 1", value: "AirbusFBW/ElecOHPArray[0]", positions: ["OFF", "ON"] }, press: { set-dataref: "AirbusFBW/ElecOHPArray[0]", value: 1 }, long_press: { set-dataref: "AirbusFBW/ElecOHPArray[0]", value: 0 } }
+      1:  { draw: { text: "APU GEN", value: "AirbusFBW/APUGenOHPArray[0]", lit_color: deepskyblue } }
+      2:  { draw: { text: "GEN 2", value: "AirbusFBW/ElecOHPArray[1]", positions: ["OFF", "ON"] }, press: { set-dataref: "AirbusFBW/ElecOHPArray[1]", value: 1 }, long_press: { set-dataref: "AirbusFBW/ElecOHPArray[1]", value: 0 } }
+      3:  { draw: { text: "EXT PWR", value: "AirbusFBW/ExtPowOHPArray[0]", positions: ["OFF", "ON", AVAIL] }, press: { command: toliss_airbus/eleccommands/ExtPowOn }, long_press: { command: toliss_airbus/eleccommands/ExtPowOff } }
+      4:  { draw: { text: "AC 1 V", value: "AirbusFBW/ACBusVoltages[0]", format: "{:.0}" } }
+      5:  { draw: { text: "AC 2 V", value: "AirbusFBW/ACBusVoltages[1]", format: "{:.0}" } }
+      6:  { draw: { text: "BAT 1 V", value: "AirbusFBW/BatVolts[0]", format: "{:.1}" } }
+      7:  { draw: { text: "BAT 2 V", value: "AirbusFBW/BatVolts[1]", format: "{:.1}" } }
+      8:  { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      9:  { draw: { text: "GPU CART", value: AirbusFBW/EnableExternalPower, positions: [OUT, IN] }, long_press: { command: toliss_airbus/elec_ground_power/toggle } }
+      10: { draw: { text: RAMP, accent: orange }, press: { page: ramp } }
+      11: { draw: { text: "ECAM EL", value: AirbusFBW/SDELEC, lit_color: green }, press: { command: AirbusFBW/ECP/SelectElecACPage } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Air conditioning and pneumatics. Left knobs set cockpit, forward and
+  # aft cabin temperatures. Right knobs select flow and cross-bleed.
+  # Bleed and hot-air tiles show switch selection. Tap ON, long OFF.
+  air:
+    keys:
+      0:  { draw: { text: "PACK 1", value: AirbusFBW/Pack1Switch, lit_color: green }, press: { command: toliss_airbus/aircondcommands/Pack1Toggle } }
+      1:  { draw: { text: "HOT AIR", value: AirbusFBW/HotAirSwitch, positions: ["OFF", "ON"] }, press: { set-dataref: AirbusFBW/HotAirSwitch, value: 1 }, long_press: { set-dataref: AirbusFBW/HotAirSwitch, value: 0 } }
+      2:  { draw: { text: "PACK 2", value: AirbusFBW/Pack2Switch, lit_color: green }, press: { command: toliss_airbus/aircondcommands/Pack2Toggle } }
+      3:  { draw: { text: FLOW, value: AirbusFBW/PackFlowSel, positions: [LO, NORM, HI] } }
+      4:  { draw: { text: "BLEED 1", value: AirbusFBW/ENG1BleedSwitch, positions: ["OFF", "ON"] }, press: { set-dataref: AirbusFBW/ENG1BleedSwitch, value: 1 }, long_press: { set-dataref: AirbusFBW/ENG1BleedSwitch, value: 0 } }
+      5:  { draw: { text: "APU BLEED", value: AirbusFBW/APUBleedSwitch, lit_color: deepskyblue }, press: { on: toliss_airbus/apucommands/BleedOn, off: toliss_airbus/apucommands/BleedOff } }
+      6:  { draw: { text: "BLEED 2", value: AirbusFBW/ENG2BleedSwitch, positions: ["OFF", "ON"] }, press: { set-dataref: AirbusFBW/ENG2BleedSwitch, value: 1 }, long_press: { set-dataref: AirbusFBW/ENG2BleedSwitch, value: 0 } }
+      7:  { draw: { text: "X BLEED", value: AirbusFBW/XBleedSwitch, positions: [SHUT, AUTO, OPEN] } }
+      8:  { draw: { text: "CKPT C", value: AirbusFBW/CockpitTemperature_degC, format: "{:.1}" } }
+      9:  { draw: { text: "FWD C", value: AirbusFBW/CabinZone1Temperature_degC, format: "{:.1}" } }
+      10: { draw: { text: "AFT C", value: AirbusFBW/CabinZone2Temperature_degC, format: "{:.1}" } }
+      11: { draw: { text: PRESS, accent: blue }, press: { page: pressurization } }
+    encoders:
+      e0: { draw: { text: CKPT, value: AirbusFBW/CockpitTemp, format: "{:.0}°C" }, adjust: { min: 16, max: 28, step: 1 } }
+      e1: { draw: { text: FWD, value: AirbusFBW/FwdCabinTemp, format: "{:.0}°C" }, adjust: { min: 16, max: 28, step: 1 } }
+      e2: { draw: { text: AFT, value: AirbusFBW/AftCabinTemp, format: "{:.0}°C" }, adjust: { min: 16, max: 28, step: 1 } }
+      e3: { draw: { text: FLOW, value: AirbusFBW/PackFlowSel, positions: [LO, NORM, HI] }, adjust: { min: 0, max: 2, step: 1 } }
+      e4: { draw: { text: "X BLD", value: AirbusFBW/XBleedSwitch, positions: [SHUT, AUTO, OPEN] }, adjust: { min: 0, max: 2, step: 1 } }
+      e5: { draw: { text: BLEED }, press: { command: AirbusFBW/ECP/SelectBleedPage } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # XFlightCrew hydraulic array order is green 0, yellow 1, blue 2.
+  # The upper row reads pressure (psi), the middle row tank quantity.
+  # Pump and PTU switches follow cockpitdecks overhead-hyd. Tap for
+  # normal selection, long OFF. No RAT release or simulated refills.
+  hydraulics:
+    keys:
+      0:  { draw: { text: "GRN PSI", value: "AirbusFBW/HydSysPressArray[0]", format: "{:.0}" } }
+      1:  { draw: { text: "BLU PSI", value: "AirbusFBW/HydSysPressArray[2]", format: "{:.0}" } }
+      2:  { draw: { text: "YLW PSI", value: "AirbusFBW/HydSysPressArray[1]", format: "{:.0}" } }
+      3:  { draw: { text: "ECAM HYD", value: AirbusFBW/SDHYD, lit_color: green }, press: { command: AirbusFBW/ECP/SelectHydraulicPage } }
+      4:  { draw: { text: "GRN QTY", value: "AirbusFBW/HydSysQtyArray[0]", scale: 100, format: "{:.0}%" } }
+      5:  { draw: { text: "BLU QTY", value: "AirbusFBW/HydSysQtyArray[2]", scale: 100, format: "{:.0}%" } }
+      6:  { draw: { text: "YLW QTY", value: "AirbusFBW/HydSysQtyArray[1]", scale: 100, format: "{:.0}%" } }
+      7:  { draw: { text: "Y ELEC", value: AirbusFBW/HydYElecMode, lit_color: deepskyblue, offset: -1 } }
+      8:  { draw: { text: "ENG 1", value: "AirbusFBW/HydOHPArray[0]", positions: ["OFF", "ON"] }, press: { set-dataref: "AirbusFBW/HydOHPArray[0]", value: 1 }, long_press: { set-dataref: "AirbusFBW/HydOHPArray[0]", value: 0 } }
+      9:  { draw: { text: BLUE, value: "AirbusFBW/HydOHPArray[2]", positions: ["OFF", AUTO] }, press: { set-dataref: "AirbusFBW/HydOHPArray[2]", value: 1 }, long_press: { set-dataref: "AirbusFBW/HydOHPArray[2]", value: 0 } }
+      10: { draw: { text: "ENG 2", value: "AirbusFBW/HydOHPArray[1]", positions: ["OFF", "ON"] }, press: { set-dataref: "AirbusFBW/HydOHPArray[1]", value: 1 }, long_press: { set-dataref: "AirbusFBW/HydOHPArray[1]", value: 0 } }
+      11: { draw: { text: PTU, value: "AirbusFBW/HydOHPArray[4]", positions: ["OFF", AUTO] }, press: { set-dataref: "AirbusFBW/HydOHPArray[4]", value: 1 }, long_press: { set-dataref: "AirbusFBW/HydOHPArray[4]", value: 0 } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Cabin readbacks and overhead pressure controls. LandElev is in
+  # thousands of feet with AUTO at -3. Tap LDG AUTO to restore it.
+  # Tap MODE for AUTO, long for MAN. Hold UP/DN for manual cabin V/S.
+  pressurization:
+    keys:
+      0:  { draw: { text: "CAB ALT", value: AirbusFBW/CabinAlt, format: "{:.0}" } }
+      1:  { draw: { text: "CAB V/S", value: AirbusFBW/CabinVS, format: "{:.0}" } }
+      2:  { draw: { text: "DELTA P", value: AirbusFBW/CabinDeltaP, format: "{:.2}" } }
+      3:  { draw: { text: OUTFLOW, value: AirbusFBW/OutflowValve, scale: 100, format: "{:.0}%" } }
+      4:  { draw: { text: MODE, value: AirbusFBW/CabPressMode, positions: [AUTO, MAN] }, press: { set-dataref: AirbusFBW/CabPressMode, value: 0 }, long_press: { set-dataref: AirbusFBW/CabPressMode, value: 1 } }
+      5:  { draw: { text: "V/S UP" }, hold: { command: AirbusFBW/CabVSUp } }
+      6:  { draw: { text: "V/S DN" }, hold: { command: AirbusFBW/CabVSDown } }
+      7:  { draw: { text: "ECAM PR", value: AirbusFBW/SDPRESS, lit_color: green }, press: { command: AirbusFBW/ECP/SelectPressPage } }
+      8:  { draw: { text: "LDG AUTO", value: AirbusFBW/LandElev, scale: -1, offset: -2.49, lit_color: green }, press: { set-dataref: AirbusFBW/LandElev, value: -3 } }
+      9:  { draw: { text: "LDG FT", value: AirbusFBW/LandElev, format: "{:.0}", scale: 1000, dash_below: -2990 } }
+      10: { draw: { text: "BLEED L", value: AirbusFBW/LeftBleedPress, format: "{:.0}" } }
+      11: { draw: { text: "BLEED R", value: AirbusFBW/RightBleedPress, format: "{:.0}" } }
+    encoders:
+      e0: { draw: { text: "LDG FT", value: AirbusFBW/LandElev, scale: 1000, format: "{:.0}", dash_below: -2990 }, adjust: { min: -3, max: 14, step: 0.1 } }
+      e1: { draw: { text: AIR }, press: { page: air } }
+      e2: {}
+      e3: { draw: { text: COND }, press: { command: AirbusFBW/ECP/SelectConditioningPage } }
+      e4: {}
+      e5: { draw: { text: ECAM }, press: { page: ecam } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Ramp services. Plug and contactor are distinct ToLiss controls.
+  # Long-press GPU CART to connect/disconnect, CHOCKS to remove. A tap
+  # sets chocks. The ramp controls do not initiate a push automatically.
+  ramp:
+    keys:
+      0:  { draw: { text: CHOCKS, value: AirbusFBW/Chocks, positions: [OUT, IN] }, press: { set-dataref: AirbusFBW/Chocks, value: 1 }, long_press: { set-dataref: AirbusFBW/Chocks, value: 0 } }
+      1:  { draw: { text: "GPU CART", value: AirbusFBW/EnableExternalPower, positions: [OUT, IN] }, long_press: { command: toliss_airbus/elec_ground_power/toggle } }
+      2:  { draw: { text: "EXT PWR", value: "AirbusFBW/ExtPowOHPArray[0]", positions: ["OFF", "ON", AVAIL] }, press: { command: toliss_airbus/eleccommands/ExtPowOn }, long_press: { command: toliss_airbus/eleccommands/ExtPowOff } }
+      3:  { draw: { text: "PARK BRK", value: AirbusFBW/ParkBrake, lit_color: orange }, press: { command: toliss_airbus/park_brake_toggle } }
+      4:  { draw: { text: "APU AVAIL", value: AirbusFBW/APUAvail, lit_color: green } }
+      5:  { draw: { text: "BRAKE FAN", value: AirbusFBW/BrakeFan, lit_color: deepskyblue }, press: { command: toliss_airbus/gear/brake_fan } }
+      6:  { draw: { text: JETWAY }, press: { command: sim/ground_ops/jetway } }
+      7:  { draw: { text: ISCS }, press: { command: toliss_airbus/iscs_open } }
+      8:  { draw: { text: DOORS, accent: orange }, press: { page: doors } }
+      9:  { draw: { text: PUSH, accent: orange }, press: { page: pushback } }
+      10: { draw: { text: GROUND, accent: orange }, press: { page: switches_ground } }
+      11: { draw: { text: ELEC, accent: blue }, press: { page: electrical } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Passenger and cargo opening percentages in ToLiss array order.
+  # Use the native group selectors at the stand. Opening or closing all
+  # doors and arming/disarming slides require long presses. Check every
+  # door and slide on the aircraft DOOR/OXY display.
+  doors:
+    keys:
+      0:  { draw: { text: "PAX 1", value: "AirbusFBW/PaxDoorArray[0]", scale: 100, format: "{:.0}%" } }
+      1:  { draw: { text: "PAX 2", value: "AirbusFBW/PaxDoorArray[1]", scale: 100, format: "{:.0}%" } }
+      2:  { draw: { text: "PAX 3", value: "AirbusFBW/PaxDoorArray[2]", scale: 100, format: "{:.0}%" } }
+      3:  { draw: { text: "PAX 4", value: "AirbusFBW/PaxDoorArray[3]", scale: 100, format: "{:.0}%" } }
+      4:  { draw: { text: "CARGO 1", value: "AirbusFBW/CargoDoorArray[0]", scale: 100, format: "{:.0}%" } }
+      5:  { draw: { text: "CARGO 2", value: "AirbusFBW/CargoDoorArray[1]", scale: 100, format: "{:.0}%" } }
+      6:  { draw: { text: DOOR/OXY, value: AirbusFBW/SDDOOR, lit_color: green }, press: { command: AirbusFBW/ECP/SelectDoorOxyPage } }
+      7:  { draw: { text: RAMP, accent: orange }, press: { page: ramp } }
+      8:  { draw: { text: "CLOSE ALL" }, long_press: { command: toliss_airbus/door_commands/all_to_mode_close } }
+      9:  { draw: { text: "OPEN ALL" }, long_press: { command: toliss_airbus/door_commands/all_to_mode_open } }
+      10: { draw: { text: AUTO }, press: { command: toliss_airbus/door_commands/all_to_mode_auto } }
+      11: { draw: { text: SLIDES, accent: orange }, press: { page: slides } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # All four passenger slide indications. Long-press to arm or disarm.
+  # No override or slide deployment command is bound.
+  slides:
+    keys:
+      0:  { draw: { text: "PAX 1", value: "AirbusFBW/SlideArmedArray[0]", positions: [DISARM, ARMED] } }
+      1:  { draw: { text: "PAX 2", value: "AirbusFBW/SlideArmedArray[1]", positions: [DISARM, ARMED] } }
+      2:  { draw: { text: "PAX 3", value: "AirbusFBW/SlideArmedArray[2]", positions: [DISARM, ARMED] } }
+      3:  { draw: { text: "PAX 4", value: "AirbusFBW/SlideArmedArray[3]", positions: [DISARM, ARMED] } }
+      4:  { draw: { text: DISARM }, long_press: { command: toliss_airbus/door_commands/disarm_slides } }
+      5:  {}
+      6:  {}
+      7:  { draw: { text: ARM }, long_press: { command: toliss_airbus/door_commands/arm_slides } }
+      8:  { draw: { text: DOORS, accent: orange }, press: { page: doors } }
+      9:  { draw: { text: DOOR/OXY, value: AirbusFBW/SDDOOR, lit_color: green }, press: { command: AirbusFBW/ECP/SelectDoorOxyPage } }
+      10: { draw: { text: RAMP, accent: orange }, press: { page: ramp } }
+      11: { draw: { text: PUSH, accent: orange }, press: { page: pushback } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # BetterPushback plugin panel. Plan in its map. Long-press to start
+  # or disconnect. STOP is immediate. The indicators belong to this
+  # plugin only. Do not also request a tow from XFlightCrew or ISCS.
+  pushback:
+    keys:
+      0:  { draw: { text: PLANNER, value: bp/planner_open, lit_color: cyan }, press: { command: BetterPushback/start_planner } }
+      1:  { draw: { text: "PLAN OK", value: bp/plan_complete, lit_color: green } }
+      2:  { draw: { text: TUG, value: bp/connected, lit_color: green } }
+      3:  { draw: { text: PUSHING, value: bp/started, lit_color: green } }
+      4:  { draw: { text: START }, long_press: { command: BetterPushback/start } }
+      5:  { draw: { text: PAUSE/RES }, press: { command: BetterPushback/pause_resume } }
+      6:  { draw: { text: STOP, accent: red }, press: { command: BetterPushback/stop } }
+      7:  { draw: { text: DISCONN }, long_press: { command: BetterPushback/disconnect } }
+      8:  { draw: { text: RAMP, accent: orange }, press: { page: ramp } }
+      9:  { draw: { text: "TUG CAM" }, press: { command: BetterPushback/cab_camera } }
+      10: { draw: { text: "ALL CLEAR" }, press: { command: BetterPushback/acknowledge_clear } }
+      11: { draw: { text: "PARK BRK", value: AirbusFBW/ParkBrake, lit_color: orange }, press: { command: toliss_airbus/park_brake_toggle } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Extra exterior and cockpit lights. Tap a selector to step up, long
+  # to step down. Left knobs control overhead, integral panel and flood.
+  # Right knobs control pedestal flood, cabin brightness and ND intensity.
+  lighting:
+    keys:
+      0:  { draw: { text: "RWY TURN", value: ckpt/oh/rwyTurnOff/anim, lit_color: deepskyblue }, press: { command: toliss_airbus/lightcommands/TurnoffLightToggle } }
+      1:  { draw: { text: WING, value: ckpt/oh/wingLight/anim, lit_color: deepskyblue }, press: { command: toliss_airbus/lightcommands/WingLightToggle } }
+      2:  { draw: { text: COMPASS, value: ckpt/oh/stbyCompass/anim, lit_color: deepskyblue }, press: { command: toliss_airbus/lightcommands/CompassLightToggle } }
+      3:  { draw: { text: DOME, value: ckpt/oh/domeLight/anim, positions: ["OFF", DIM, BRT] }, press: { command: toliss_airbus/lightcommands/DomeLightUp }, long_press: { command: toliss_airbus/lightcommands/DomeLightDown } }
+      4:  { draw: { text: "EMER EXIT", value: ckpt/oh/emerExitLight/anim, positions: ["OFF", ARM, "ON"] }, press: { command: toliss_airbus/lightcommands/EmerExitLightUp }, long_press: { command: toliss_airbus/lightcommands/EmerExitLightDown } }
+      5:  { draw: { text: "ANN LT", value: AirbusFBW/AnnunMode, positions: [DIM, BRT, TEST] }, press: { command: toliss_airbus/lightcommands/AnnunUp }, long_press: { command: toliss_airbus/lightcommands/AnnunDown } }
+      6:  { draw: { text: CABIN, value: AirbusFBW/CabinLightLevel, scale: 100, format: "{:.0}%" } }
+      7:  { draw: { text: DISPLAYS, accent: yellow }, press: { page: displays } }
+      8:  { draw: { text: "EXT LT", accent: yellow }, press: { page: switches_lights } }
+      9:  { draw: { text: WIPERS, accent: cyan }, press: { page: wipers } }
+      10: { draw: { text: MASTER, accent: blue }, press: { page: switches_master } }
+      11: { draw: { text: RAMP, accent: orange }, press: { page: ramp } }
+    encoders:
+      e0: { draw: { text: OHP, value: AirbusFBW/OHPBrightnessLevel, scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e1: { draw: { text: PANEL, value: AirbusFBW/PanelBrightnessLevel, scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e2: { draw: { text: FLOOD, value: AirbusFBW/PanelFloodBrightnessLevel, scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e3: { draw: { text: PED, value: AirbusFBW/PedestalFloodBrightnessLevel, scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e4: { draw: { text: CABIN, value: AirbusFBW/cabinLightLevel_perc, format: "{:.0}%" }, adjust: { min: 0, max: 100, step: 5 } }
+      e5: { draw: { text: ND, value: "AirbusFBW/DUBrightness[1]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Display rheostats by station: captain left, first officer right.
+  # ECAM displays occupy the lower pair. The keys give direct access
+  # to pop-ups and the corresponding panels. Brightness is per display.
+  displays:
+    keys:
+      0:  { draw: { text: "PFD 1" }, press: { command: AirbusFBW/PopUpPFD1 } }
+      1:  { draw: { text: E/WD }, press: { command: AirbusFBW/PopUpEWD } }
+      2:  { draw: { text: "SD POP" }, press: { command: AirbusFBW/PopUpSD } }
+      3:  { draw: { text: "PFD 2" }, press: { command: AirbusFBW/PopUpPFD2 } }
+      4:  { draw: { text: "ND 1" }, press: { command: AirbusFBW/PopUpND1 } }
+      5:  { draw: { text: EFB }, press: { command: AirbusFBW/EFBTrigger } }
+      6:  { draw: { text: STBY }, press: { command: AirbusFBW/PopUpISI } }
+      7:  { draw: { text: "ND 2" }, press: { command: AirbusFBW/PopUpND2 } }
+      8:  { draw: { text: EFIS, accent: green }, press: { page: efis } }
+      9:  { draw: { text: ECAM, accent: green }, press: { page: ecam } }
+      10: { draw: { text: RADAR, accent: cyan }, press: { page: radar } }
+      11: { draw: { text: LIGHTS, accent: yellow }, press: { page: lighting } }
+    encoders:
+      e0: { draw: { text: "PFD 1", value: "AirbusFBW/DUBrightness[0]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e1: { draw: { text: "ND 1", value: "AirbusFBW/DUBrightness[1]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e2: { draw: { text: E/WD, value: "AirbusFBW/DUBrightness[4]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e3: { draw: { text: "PFD 2", value: "AirbusFBW/DUBrightness[2]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e4: { draw: { text: "ND 2", value: "AirbusFBW/DUBrightness[3]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+      e5: { draw: { text: SD, value: "AirbusFBW/DUBrightness[5]", scale: 100, format: "{:.0}%" }, adjust: { min: 0, max: 1, step: 0.05 } }
+    leds:
+      b6: { color: white, press: { page: systems } }
+
+  # Left and right windshield wipers. The handles also turn on the
+  # top two knobs. Probe heat stays on AUTO unless manually selected.
+  wipers:
+    keys:
+      0:  { draw: { text: LEFT, value: AirbusFBW/LeftWiperSwitch, positions: ["OFF", SLOW, FAST] } }
+      1:  { draw: { text: "LEFT OFF" }, press: { set-dataref: AirbusFBW/LeftWiperSwitch, value: 0 } }
+      2:  { draw: { text: "RIGHT OFF" }, press: { set-dataref: AirbusFBW/RightWiperSwitch, value: 0 } }
+      3:  { draw: { text: RIGHT, value: AirbusFBW/RightWiperSwitch, positions: ["OFF", SLOW, FAST] } }
+      4:  { draw: { text: "L SLOW" }, press: { set-dataref: AirbusFBW/LeftWiperSwitch, value: 1 } }
+      5:  { draw: { text: "L FAST" }, press: { set-dataref: AirbusFBW/LeftWiperSwitch, value: 2 } }
+      6:  { draw: { text: "R FAST" }, press: { set-dataref: AirbusFBW/RightWiperSwitch, value: 2 } }
+      7:  { draw: { text: "R SLOW" }, press: { set-dataref: AirbusFBW/RightWiperSwitch, value: 1 } }
+      8:  { draw: { text: LIGHTS, accent: yellow }, press: { page: lighting } }
+      9:  { draw: { text: ICE, accent: cyan }, press: { page: switches_icing } }
+      10: { draw: { text: PROBE, value: AirbusFBW/ProbeHeatSwitch, positions: [AUTO, "ON"] }, press: { set-dataref: AirbusFBW/ProbeHeatSwitch, value: 0 }, long_press: { set-dataref: AirbusFBW/ProbeHeatSwitch, value: 1 } }
+      11: { draw: { text: WEATHER, accent: blue }, press: { page: weather } }
+    encoders:
+      e0: { draw: { text: LEFT, value: AirbusFBW/LeftWiperSwitch, positions: ["OFF", SLOW, FAST] }, adjust: { min: 0, max: 2, step: 1 } }
+      e1: {}
+      e2: {}
+      e3: { draw: { text: RIGHT, value: AirbusFBW/RightWiperSwitch, positions: ["OFF", SLOW, FAST] }, adjust: { min: 0, max: 2, step: 1 } }
+      e4: {}
+      e5: {}
+    leds:
+      b6: { color: white, press: { page: systems } }

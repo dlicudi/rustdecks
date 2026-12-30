@@ -3,7 +3,7 @@
 //! (each scaled 4x for visibility).
 
 use image::RgbImage;
-use rustdecks::render::{icon_glyph, Bar, Renderer, Style, BAND_AMBER, BAND_GREEN, BAND_RED};
+use rustdecks::render::{icon_glyph, Bar, Cue, Renderer, Style, BAND_AMBER, BAND_GREEN, BAND_RED};
 
 const SCALE: u32 = 4;
 
@@ -38,7 +38,7 @@ fn main() {
         Some(("QNH".to_string(), "29.92".to_string())),
     ];
     save(&format!("{dir}/strip.png"), 60, 270, &r.side_strip(&strip, &s));
-    // Radio-page strip: step markers — dim dot = fine, amber circle = coarse.
+    // Radio-page strip: amber FINE / COARSE step indicators.
     use rustdecks::render::{STEP_COARSE, STEP_FINE};
     let radio_strip = [
         Some(("COM1".to_string(), STEP_COARSE.to_string())),
@@ -52,7 +52,7 @@ fn main() {
     use rustdecks::render::HlField;
     save(&format!("{dir}/tune_mhz.png"), 90, 90, &r.key(Some("C1 STBY"), Some("121.900"), &Style { hl: Some(HlField::Int), ..s }));
     save(&format!("{dir}/tune_khz.png"), 90, 90, &r.key(Some("C1 STBY"), Some("121.900"), &Style { hl: Some(HlField::Frac), ..s }));
-    // Radio tile: standby (white, highlighted field) over active (green).
+    // Radio tile: standby (amber, highlighted field) over active (green).
     save(&format!("{dir}/radio_khz.png"), 90, 90, &r.radio_key(Some("121.905"), Some("118.300"), &Style { hl: Some(HlField::Frac), accent: Some([230, 210, 40]), ..s }));
     save(&format!("{dir}/radio_mhz.png"), 90, 90, &r.radio_key(Some("121.905"), Some("118.300"), &Style { hl: Some(HlField::Int), accent: Some([230, 210, 40]), ..s }));
     save(&format!("{dir}/radio_nodata.png"), 90, 90, &r.radio_key(None, None, &Style { hl: Some(HlField::Frac), ..s }));
@@ -61,9 +61,16 @@ fn main() {
     // Long label: must shrink to fit inside the rounded tile.
     save(&format!("{dir}/ann_long.png"), 90, 90, &r.annunciator("AVIONICS", true, [0, 191, 255], &s));
 
-    // Label-only keys: with an action they render as raised button plates
-    // (accent-tinted when set, latched while a finger holds them); an inert
-    // one (a page cluster's current tab) as the same button latched in.
+    // Navigation, command holds and alternate actions use distinct cues.
+    let link = Style { cue: Some(Cue::Page), ..s };
+    let ptt = Style { cue: Some(Cue::Hold), ..s };
+    let long = Style { cue: Some(Cue::LongPress), ..s };
+    save(&format!("{dir}/mode_link.png"), 90, 90, &r.annunciator("AP1", true, BAND_GREEN, &link));
+    save(&format!("{dir}/ptt.png"), 90, 90, &r.annunciator("PTT COP", false, [0, 191, 255], &ptt));
+    save(&format!("{dir}/long_press.png"), 90, 90, &r.key(Some("ALT STEP"), Some("1000 ft"), &long));
+    save(&format!("{dir}/selector.png"), 90, 90, &r.key(Some("LAND L"), Some("RETRACT"), &long));
+
+    // Label buttons and the active tab.
     save(&format!("{dir}/btn_master.png"), 90, 90, &r.key(Some("MASTER"), None, &Style { pressable: false, accent: Some([40, 90, 220]), ..s }));
     save(&format!("{dir}/btn_lights.png"), 90, 90, &r.key(Some("LIGHTS"), None, &Style { accent: Some([230, 210, 40]), ..s }));
     save(&format!("{dir}/btn_held.png"), 90, 90, &r.key(Some("LIGHTS"), None, &Style { pressed: true, accent: Some([230, 210, 40]), ..s }));
@@ -72,7 +79,7 @@ fn main() {
     let glyph = icon_glyph("engine").unwrap();
     save(&format!("{dir}/icon.png"), 90, 90, &r.icon_key(glyph, Some("ENG"), &s));
 
-    // More value readouts (all values render on the segment face), and accents.
+    // More value readouts and accents.
     save(&format!("{dir}/key_seg.png"), 90, 90, &r.key(Some("STBY"), Some("121.300"), &s));
     save(&format!("{dir}/key_squawk.png"), 90, 90, &r.key(Some("SQUAWK"), Some("1200"), &s));
     // Units and literals set smaller in the label face beside the digits.

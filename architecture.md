@@ -41,7 +41,7 @@ graph LR
 | [`src/app.rs`](src/app.rs) | The wiring loop (`run_inner`). Spawns the threads, owns the unified channel, maps input `Event`s to `Action`s and `Update`s to a values map, and drives redraws. |
 | [`src/device.rs`](src/device.rs) | Loupedeck Live serial protocol: a reader thread decodes input `Event`s (keys, encoder turns/pushes, buttons, touch); the write side draws tiles, sets LEDs and brightness. |
 | [`src/sim.rs`](src/sim.rs) | X-Plane Web API client: UDP beacon discovery, REST to resolve dataref/command ids, a WebSocket that streams value `Update`s. |
-| [`src/render.rs`](src/render.rs) | Tile composition: key images and side strips, annunciators, the seven-segment face, icons, accent bars, colour parsing. |
+| [`src/render.rs`](src/render.rs) | Tile composition: key images and side strips, annunciators, amber Segment7 windows, DIN legends, icons, accent bars, colour parsing. |
 | [`src/tui.rs`](src/tui.rs) / [`src/mirror.rs`](src/mirror.rs) | Terminal dashboard. `app::run_mirrored` publishes a `DeckState` snapshot and accepts injected keyboard input, so the deck can run as a virtual deck with no hardware. |
 
 ## The main loop

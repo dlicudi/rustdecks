@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use crate::config::{Action, Device, Draw, Encoder, Led, Profile};
 use crate::device::{Event, Haptic, LoupedeckLive, Reader};
 use crate::mirror::{Cell, DeckState, KeyKind, KeyView, LedView, SharedDeck};
-use crate::render::{self, Renderer, Style};
+use crate::render::{self, Cue, Renderer, Style};
 use crate::sim::{self, DataValue, Sim, Update};
 
 /// Most recent input events kept for the TUI mirror.
@@ -28,6 +28,11 @@ const EVENT_LOG: usize = 12;
 const LONG_PRESS: Duration = Duration::from_millis(500);
 /// Marker appended to an encoder's side-cell label while it's in coarse mode.
 const COARSE_MARK: &str = " \u{bb}";
+/// X-Plane reports selected knots and Mach through the same numeric dataref.
+const SPEED_DIAL: &str = "sim/cockpit2/autopilot/airspeed_dial_kts_mach";
+const MACH_MODE: &str = "sim/cockpit2/autopilot/airspeed_is_mach";
+const TOLISS_LEVERS: &str = "AirbusFBW/throttle_input";
+const TOLISS_LEVER_MODE: &str = "AirbusFBW/THRLeverMode";
 /// A tuning-field selection clears after this much inactivity, so a field
 /// highlighted and forgotten doesn't surprise the next knob turn.
 const SELECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -129,13 +134,12 @@ fn run_inner(
     app.publish();
     if verbose { println!("running page `{home}`; Ctrl-C to exit"); }
 
-    // --- Main loop: block (with an idle tick for selection timeouts), drain
+    // --- Main loop: block (with an idle tick for timeouts and retries), drain
     // the burst, then redraw what changed ---
     loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(ev) => app.apply(ev),
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                app.clear_stale_selection();
                 app.retry_unresolved();
                 app.redraw_changed();
                 app.publish();
@@ -253,7 +257,7 @@ enum Tile {
     /// Nav/menu key: an icon glyph with an optional label.
     Icon { glyph: char, label: Option<String>, style: Style },
     /// Warning lamp, lit at value >= 0.5.
-    Annunciator { label: String, lit: bool, color: [u8; 3] },
+    Annunciator { label: String, lit: bool, color: [u8; 3], style: Style },
     /// One or two vertical tanks with readouts.
     Bars { label: Option<String>, bars: Vec<render::Bar>, style: Style },
     /// Standby over active frequency.
@@ -293,9 +297,12 @@ struct App {
     enc_pressed: [bool; 6],
     /// Per-encoder tuning-field selection: `Some((coarse, when))` — coarse
     /// turns fire `turn_*_coarse`, fine turns the plain actions (as does no
-    /// selection). Set by tapping a `tune` key's tile half or the side cell;
+    /// selection). Set by pushing the knob or tapping the side cell;
     /// stamped for the inactivity timeout; reset on every page load.
     enc_sel: [Option<(bool, Instant)>; 6],
+    /// Last requested raw setting during a burst of turns. Displayed
+    /// values always come from the aircraft, never this prediction.
+    enc_target: [Option<(f64, Instant)>; 6],
     /// Side-cell touch state, for rising-edge detection (like `enc_pressed`).
     side_touched: [bool; 6],
 
@@ -358,6 +365,7 @@ impl App {
             key_hold: std::array::from_fn(|_| None),
             enc_pressed: [false; 6],
             enc_sel: [None; 6],
+            enc_target: [None; 6],
             side_touched: [false; 6],
             btn_pressed: [false; 8],
             last_keys: Default::default(),
@@ -477,6 +485,7 @@ impl App {
         self.key_pressed = [false; 12];
         self.key_down = [None; 12];
         self.enc_pressed = [false; 6];
+        self.enc_target = [None; 6];
         self.side_touched = [false; 6];
         self.btn_pressed = [false; 8];
     }
@@ -492,6 +501,7 @@ impl App {
     /// The sim WebSocket died: blank the stale values and start reconnecting.
     fn sim_down(&mut self) {
         self.sim = None;
+        self.enc_target = [None; 6];
         self.values.clear();
         self.subscribed.clear();
         self.aircraft.clear();
@@ -504,6 +514,8 @@ impl App {
     }
 
     fn handle_input(&mut self, e: Event) {
+        // Expire before a turn can renew a stale selection or a push can flip it.
+        self.clear_stale_selection();
         self.log_event(e);
         match e {
             Event::Key { index, pressed } => self.handle_key(index, pressed),
@@ -527,9 +539,7 @@ impl App {
                     }
                 }
             }
-            // A touch on the side cell: for a stepped encoder (coarse
-            // bindings present) it toggles fine/coarse — the cell shows `»`
-            // while coarse; otherwise it's just a bigger press target.
+            // A side-cell touch has the same action as the knob push.
             Event::SideTouch { index, pressed } => {
                 let i = index as usize;
                 let rising = pressed && !self.side_touched[i];
@@ -592,6 +602,11 @@ impl App {
             if let Some(command) = self.key_hold[i].take() {
                 self.end_command(&command);
             } else if let Some(at) = self.key_down[i].take() {
+                // Navigation may already be queued in this burst. Don't fire
+                // an old binding while waiting for load_page.
+                if matches!(self.pending_page.as_deref(), Some(p) if p != self.current_page) {
+                    return;
+                }
                 let long = at.elapsed() >= LONG_PRESS;
                 let action = if long {
                     self.long_press_action(index)
@@ -633,8 +648,7 @@ impl App {
         t.strip_prefix('e')?.parse().ok()
     }
 
-    /// Clear tuning-field selections older than `SELECT_TIMEOUT` (called on
-    /// the main loop's idle tick); the highlight fades back to none.
+    /// Revert each inactive encoder to fine tuning independently.
     fn clear_stale_selection(&mut self) {
         for slot in &mut self.enc_sel {
             if matches!(*slot, Some((_, at)) if at.elapsed() >= SELECT_TIMEOUT) {
@@ -682,6 +696,23 @@ impl App {
 
     fn encoder_turn_action(&self, index: u8, cw: bool) -> Option<Action> {
         let e = self.encoder(index)?;
+        if let Some(a) = e.adjust {
+            let dataref = e.draw.as_ref()?.value.as_ref()?.clone();
+            let actual = self.raw_number(&dataref)?;
+            if !(a.min..=a.max).contains(&actual) {
+                return None;
+            }
+            // Several detents can arrive before X-Plane's next update.
+            // After a pause, always resume from the simulator's setting.
+            let from = self.enc_target[index as usize]
+                .filter(|(_, at)| at.elapsed() < Duration::from_millis(300))
+                .map_or(actual, |(v, _)| v);
+            let value = (from + if cw { a.step } else { -a.step }).clamp(a.min, a.max);
+            if value == from {
+                return None;
+            }
+            return Some(Action::SetDataref { dataref, value });
+        }
         let (fine, coarse) = if cw {
             (&e.turn_cw, &e.turn_cw_coarse)
         } else {
@@ -710,6 +741,14 @@ impl App {
                 }
             }
             Action::SetDataref { dataref, value } => {
+                // A tile preset (e.g. wiper OFF) and a knob can change the
+                // same setting before the simulator echoes either request.
+                for (encoder, target) in self.eff_encoders.iter().zip(&mut self.enc_target) {
+                    let Some(e) = encoder else { continue };
+                    if e.adjust.is_some() && e.draw.as_ref().and_then(|d| d.value.as_ref()) == Some(&dataref) {
+                        *target = Some((value, Instant::now()));
+                    }
+                }
                 let (name, index) = sim::split_ref(&dataref);
                 if let Some(id) = self.dataref_id(name) {
                     if let Some(s) = self.sim.as_ref() {
@@ -731,9 +770,15 @@ impl App {
             eprintln!("page `{name}` not found; ignoring");
             return;
         }
+        if name != self.current_page {
+            // Cancel deferred taps and long presses from the old page. Keep
+            // physical edges and active hold commands until their releases.
+            self.key_down.fill(None);
+        }
         self.current_page = name.to_string();
         // Fresh page, fresh fields: never inherit a stale selection.
         self.enc_sel = [None; 6];
+        self.enc_target = [None; 6];
         self.last_keys = Default::default();
         self.last_strips = Default::default();
 
@@ -801,6 +846,8 @@ impl App {
     /// Recompute every surface, write only those that changed, then refresh
     /// the screen once for the whole burst.
     fn redraw_changed(&mut self) {
+        // Sim traffic can prevent idle ticks indefinitely.
+        self.clear_stale_selection();
         for k in 0..12u8 {
             self.render_key(k);
         }
@@ -820,6 +867,15 @@ impl App {
         // menu's icons) don't linger after a page switch.
         let Some(draw) = key.draw.as_ref() else { return Tile::Blank };
         let mut style = style_for(draw);
+        style.cue = if key.hold.is_some() {
+            Some(Cue::Hold)
+        } else if key.long_press.is_some() && draw.standby.is_none() {
+            Some(Cue::LongPress)
+        } else if matches!(key.press, Some(Action::Page { .. })) && draw.icon.is_none() {
+            Some(Cue::Page)
+        } else {
+            None
+        };
         // A tuning face always highlights the digit group its encoder is
         // driving: the fraction (fine) by default, the integer group while
         // coarse is selected — the knob's target is never a mystery.
@@ -837,7 +893,7 @@ impl App {
         // Annunciator: lit_color present -> on/off rendering driven by the value.
         if let Some(color) = draw.lit_color.as_deref().and_then(render::parse_color) {
             let lit = self.value_number(draw).is_some_and(|v| v >= 0.5);
-            return Tile::Annunciator { label: draw.text.clone().unwrap_or_default(), lit, color };
+            return Tile::Annunciator { label: draw.text.clone().unwrap_or_default(), lit, color, style };
         }
 
         // Bar gauge: one or two vertical tanks (e.g. fuel L/R) with readouts,
@@ -883,13 +939,12 @@ impl App {
             return Tile::Radio { stby, act: self.value_text(draw), style };
         }
 
-        // A value-bound key with no data yet shows dashes on the segment face;
+        // A value-bound key with no data yet shows dashes;
         // only keys with no binding at all render as label buttons.
         let value = self
             .value_text(draw)
             .or_else(|| draw.value.as_ref().map(|_| "---".to_string()));
-        // Label-only keys render as a raised button when something happens on
-        // press; an inert one (a page cluster's current tab) renders latched in.
+        // Label-only keys distinguish active controls from the current tab.
         style.pressable = key.press.is_some() || key.long_press.is_some() || key.hold.is_some();
         // Only buttons render press state, so value tiles don't redraw on taps.
         style.pressed = value.is_none() && self.key_pressed[index as usize];
@@ -906,8 +961,8 @@ impl App {
         let buf = match &tile {
             Tile::Blank => r.key(None, None, &Style::default()),
             Tile::Icon { glyph, label, style } => r.icon_key(*glyph, label.as_deref(), style),
-            Tile::Annunciator { label, lit, color } => {
-                r.annunciator(label, *lit, *color, &Style::default())
+            Tile::Annunciator { label, lit, color, style } => {
+                r.annunciator(label, *lit, *color, style)
             }
             Tile::Bars { label, bars, style } => r.bar_key(label.as_deref(), bars, style),
             Tile::Radio { stby, act, style } => r.radio_key(stby.as_deref(), act.as_deref(), style),
@@ -955,9 +1010,8 @@ impl App {
             .value_text(draw)
             .or_else(|| draw.value.as_ref().map(|_| "---".to_string()))
             .unwrap_or_default();
-        // A stepped encoder shows its tuning step where the knob lives: a dim
-        // dot for fine, a bigger amber circle for coarse. When a value is
-        // bound there's no room, so the label carries the » mark instead.
+        // Stepped knobs show FINE or COARSE on the strip. With a value
+        // already displayed, mark the label with » for coarse instead.
         let coarse = matches!(self.enc_sel[index as usize], Some((true, _)));
         if self.encoder_is_stepped(index) && value.is_empty() {
             value = if coarse { render::STEP_COARSE } else { render::STEP_FINE }.to_string();
@@ -975,20 +1029,49 @@ impl App {
     /// Any dataref reading through a draw's scale/offset — bars read several
     /// refs through one draw's transform.
     fn ref_number(&self, vref: &str, draw: &Draw) -> Option<f64> {
-        let (name, index) = sim::split_ref(vref);
-        let id = *self.dr_ids.get(name)?;
-        let raw = self.values.get(&id)?.scalar(index)?;
+        let raw = self.raw_number(vref)?;
         Some(raw * draw.scale.unwrap_or(1.0) + draw.offset.unwrap_or(0.0))
+    }
+
+    fn raw_number(&self, vref: &str) -> Option<f64> {
+        let (name, index) = sim::split_ref(vref);
+        self.reading(name)?.scalar(index)
+    }
+
+    fn reading(&self, name: &str) -> Option<&DataValue> {
+        self.values.get(self.dr_ids.get(name)?)
     }
 
     /// The formatted display string for a draw's `value`, if data exists.
     /// Below `dash_below` the readout is dashes, not a number (a PFD floor).
     fn value_text(&self, draw: &Draw) -> Option<String> {
+        let mode = format_mode(draw);
+        if mode == Some(TOLISS_LEVER_MODE) {
+            let DataValue::Array(levers) = self.reading(TOLISS_LEVERS)? else { return None };
+            let DataValue::Num(mode) = self.reading(TOLISS_LEVER_MODE)? else { return None };
+            return toliss_detent(levers, *mode).map(str::to_owned);
+        }
         let v = self.value_number(draw)?;
         if draw.dash_below.is_some_and(|floor| v < floor) {
             return Some("---".to_string());
         }
-        Some(format_value(draw.format.as_deref().unwrap_or("{}"), v))
+        if let Some(labels) = &draw.positions {
+            // X-Plane reports f32 ratios such as 1/3 for C172 flaps.
+            // Allow scaling noise at a stop, never snap a moving selector.
+            let stop = v.round();
+            if !v.is_finite() || v < 0.0 || (v - stop).abs() > 1e-6 {
+                return None;
+            }
+            return labels.get(stop as usize).cloned();
+        }
+        let fmt = if mode == Some(MACH_MODE) {
+            // The dial may arrive before the mode on a fresh subscription.
+            let mach = self.raw_number(MACH_MODE).map_or(v > 0.0 && v < 1.0, |mode| mode >= 0.5);
+            if mach { "{:.2}" } else { "{:.0}" }
+        } else {
+            draw.format.as_deref().unwrap_or("{}")
+        };
+        Some(format_value(fmt, v))
     }
 
     // --- Helpers ---
@@ -1008,6 +1091,7 @@ impl App {
                     .clone()
                     .into_iter()
                     .chain(d.standby.clone())
+                    .chain(format_mode(d).map(str::to_owned))
                     .chain(bars)
             })
             .collect()
@@ -1123,7 +1207,7 @@ impl App {
                 accent: style.accent,
                 ..Default::default()
             },
-            Tile::Annunciator { label, lit, color } => KeyView {
+            Tile::Annunciator { label, lit, color, .. } => KeyView {
                 kind: KeyKind::Annunciator { lit },
                 label,
                 lit_rgb: color,
@@ -1207,6 +1291,48 @@ fn merge<T: Clone, const N: usize>(
     out
 }
 
+/// Extra dataref needed to interpret a default readout. Indexed lever
+/// readings and explicit formats still give ordinary numeric values.
+fn format_mode(draw: &Draw) -> Option<&'static str> {
+    if draw.positions.is_some() {
+        return None;
+    }
+    match (draw.value.as_deref(), draw.format.as_deref()) {
+        (Some(SPEED_DIAL), None) => Some(MACH_MODE),
+        (Some(TOLISS_LEVERS), None) => Some(TOLISS_LEVER_MODE),
+        _ => None,
+    }
+}
+
+/// XFlightCrew's ToLiss STAGE2 probe measured these bands on the virtual
+/// levers, independent of joystick calibration. Only slots 0 and 1 are
+/// engine levers. The shared mode alone cannot distinguish IDLE from CL.
+fn toliss_detent(levers: &[f64], mode: f64) -> Option<&'static str> {
+    fn position(v: f64) -> Option<(&'static str, f64)> {
+        match v {
+            0.0 => Some(("IDLE", 0.0)),
+            0.68..=0.71 => Some(("CL", 0.0)),
+            0.85..=0.90 => Some(("FLX/MCT", 2.0)),
+            1.0 => Some(("TOGA", 3.0)),
+            0.0..0.68 => Some(("MAN", 0.0)),
+            0.71..1.0 => Some(("MAN", 1.0)),
+            _ => None,
+        }
+    }
+
+    let &[left, right, ..] = levers else { return None };
+    let (label, expected) = position(left)?;
+    let other = position(right)?;
+    if !matches!(mode, 0.0 | 1.0 | 2.0 | 3.0) {
+        return None;
+    }
+    if (label, expected) != other {
+        return Some("SPLIT");
+    }
+    // Position and mode can arrive in separate updates. Blank until they agree.
+    (mode == expected).then_some(label)
+}
+
 fn style_for(draw: &Draw) -> Style {
     let mut s = Style::default();
     if let Some(rgb) = draw.text_color.as_deref().and_then(render::parse_color) {
@@ -1256,6 +1382,554 @@ fn bare(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_app(yaml: &str) -> App {
+        let profile = Profile::parse(yaml).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        App::new(
+            profile,
+            Renderer::new().unwrap(),
+            None,
+            "test".into(),
+            None,
+            "test".into(),
+            tx,
+        )
+    }
+
+    const A320: &str = include_str!("../examples/toliss-a320neo.yaml");
+    const B738: &str = include_str!("../examples/boeing-737-800.yaml");
+    const SF50: &str = include_str!("../examples/cirrus-sf50.yaml");
+
+    const AIRCRAFT: &[&str] = &[
+        A320,
+        include_str!("../examples/beechcraft-baron-58.yaml"),
+        B738,
+        include_str!("../examples/cessna-172.yaml"),
+        SF50,
+        include_str!("../examples/cirrus-sr22.yaml"),
+        include_str!("../examples/lancair-evolution.yaml"),
+        include_str!("../examples/robin-dr401.yaml"),
+    ];
+
+    #[test]
+    fn aircraft_directory_matches_round_buttons() {
+        let pages = [
+            "index", "pfi", "switches_master", "ap", "radios", "engine", "systems", "transponder",
+        ];
+        for yaml in AIRCRAFT {
+            let mut app = test_app(yaml);
+            let id = app.profile.aircraft.clone().unwrap();
+            assert_eq!(app.profile.home, "pfi", "{id}");
+            app.load_page("index");
+            for (i, page) in pages.into_iter().enumerate() {
+                let button = i as u8;
+                if i > 0 {
+                    assert_eq!(app.led_view(button).target, page, "{id} b{i}");
+                    app.handle_key(button - 1, true);
+                    app.handle_key(button - 1, false);
+                    assert_eq!(app.pending_page.take().as_deref(), Some(page), "{id}");
+                }
+                app.load_page(page);
+                assert_eq!(app.led_view(button).rgb, [255; 3], "{id} {page}");
+                if i > 0 {
+                    app.handle_input(Event::Button { index: 0, pressed: true });
+                    app.handle_input(Event::Button { index: 0, pressed: false });
+                    assert_eq!(app.pending_page.take().as_deref(), Some("index"), "{id}");
+                    app.load_page("index");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flight_tiles_navigate_without_operating_the_aircraft() {
+        for yaml in AIRCRAFT {
+            let mut app = test_app(yaml);
+            app.load_page("pfi");
+            for index in 0..8 {
+                app.handle_key(index, true);
+                app.handle_key(index, false);
+                let destination = if index < 4 { "systems" } else { "ap" };
+                assert_eq!(app.pending_page.take().as_deref(), Some(destination));
+                if index >= 4 {
+                    assert!(matches!(app.tile(index), Tile::Annunciator { style, .. }
+                        if style.cue == Some(Cue::Page)));
+                }
+            }
+            for index in [8, 11] {
+                assert!(app.key_action(index).is_none());
+                assert!(matches!(app.tile(index), Tile::Annunciator { style, .. }
+                    if style.cue.is_none()));
+            }
+        }
+    }
+
+    #[test]
+    fn ptt_stays_in_place_and_releases_across_pages() {
+        for yaml in AIRCRAFT {
+            let mut app = test_app(yaml);
+            let id = app.profile.aircraft.clone().unwrap();
+            let mut pages = vec!["pfi", "ap", "radios"];
+            if id != "A20N" {
+                pages.push("ap_setup");
+            }
+            for page in pages {
+                for (index, command) in [(9, "xcopilot/ptt"), (10, "xcopilot/radio_ptt")] {
+                    app.load_page(page);
+                    assert!(matches!(app.tile(index), Tile::Annunciator { style, .. }
+                        if style.cue == Some(Cue::Hold)));
+                    let draw = app.page().keys[&index].draw.as_ref().unwrap();
+                    assert_eq!(draw.value.as_ref().unwrap(), &format!("{command}_active"));
+                    app.handle_key(index, true);
+                    // On the airliners these same keys can acknowledge alerts.
+                    app.load_page("status");
+                    assert_eq!(app.key_hold[index as usize].as_deref(), Some(command), "{id} {page}");
+                    app.handle_key(index, false);
+                    assert!(app.key_hold[index as usize].is_none());
+                    assert!(app.pending_page.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn autopilot_setup_and_radio_shortcuts() {
+        for yaml in AIRCRAFT {
+            let mut app = test_app(yaml);
+            app.load_page("ap");
+            let knob = app.encoder(0).unwrap();
+            assert!(knob.turn_cw.is_none() && knob.turn_ccw.is_none());
+            for pressed in [true, false] {
+                app.handle_input(Event::EncoderPress { index: 0, pressed });
+            }
+            assert_eq!(app.pending_page.take().as_deref(), Some("ap_setup"));
+            app.load_page("ap_setup");
+            app.handle_input(Event::Button { index: 3, pressed: true });
+            assert_eq!(app.pending_page.take().as_deref(), Some("ap"));
+
+            app.load_page("radios");
+            for (tile, knob) in [(0, 0), (4, 1), (3, 3), (7, 4)] {
+                assert_eq!(app.key_tune(tile), Some(knob));
+                assert!(app.encoder_is_stepped(knob));
+            }
+            let a320 = app.profile.aircraft.as_deref() == Some("A20N");
+            let target = if a320 { "squawk" } else { "transponder" };
+            assert!(matches!(app.key_action(11), Some(Action::Page { page }) if page == target));
+        }
+    }
+
+    #[test]
+    fn a320_fcu_mode_commands() {
+        let mut app = test_app(A320);
+        app.load_page("ap");
+        assert!(matches!(app.key_action(5), Some(Action::Command { command })
+            if command == "toliss_airbus/ap1_push"));
+        assert!(matches!(app.tile(5), Tile::Annunciator { style, .. } if style.cue.is_none()));
+        assert!(matches!(app.key_action(0), Some(Action::Command { command })
+            if command == "AirbusFBW/ATHRbutton"));
+        app.load_page("ap_setup");
+        assert!(matches!(app.key_action(8), Some(Action::Command { command })
+            if command == "AirbusFBW/EXPEDbutton"));
+        assert_eq!(app.enc_cell(0).unwrap().0, "inHg");
+    }
+
+    #[test]
+    fn jet_speed_dials_round_knots_and_keep_mach_hundredths() {
+        for yaml in [A320, B738, SF50] {
+            let mut app = test_app(yaml);
+            app.load_page("pfi");
+            let refs = app.page_value_refs();
+            assert!(refs.iter().any(|r| r == SPEED_DIAL));
+            assert!(refs.iter().any(|r| r == MACH_MODE));
+            app.dr_ids.insert(SPEED_DIAL.into(), 1);
+            app.dr_ids.insert(MACH_MODE.into(), 2);
+            assert_eq!(app.enc_cell(5).unwrap().1, "---");
+            for (mode, speed, display) in [
+                (None, 151.45656, "151"),
+                (None, 0.77999997, "0.78"),
+                (Some(0.0), 151.45656, "151"),
+                (Some(0.0), 151.65, "152"),
+                (Some(1.0), 0.77999997, "0.78"),
+                (Some(1.0), 0.8, "0.80"),
+                (Some(1.0), 1.0, "1.00"),
+                (Some(0.0), 1.0, "1"),
+            ] {
+                if let Some(m) = mode {
+                    app.values.insert(2, DataValue::Num(m));
+                }
+                app.values.insert(1, DataValue::Num(speed));
+                assert_eq!(app.enc_cell(5).unwrap().1, display);
+                assert_eq!(app.values[&1].scalar(None), Some(speed));
+            }
+            app.load_page("radios");
+            assert!(!app.page_value_refs().iter().any(|r| r == MACH_MODE));
+        }
+    }
+
+    #[test]
+    fn explicit_speed_format_does_not_need_a_mode_subscription() {
+        let mut app = test_app(&format!(r#"
+home: main
+pages:
+  main:
+    keys:
+      0: {{ draw: {{ value: {SPEED_DIAL}, format: "{{:.1}} kt" }} }}
+"#));
+        app.load_page("main");
+        assert_eq!(app.page_value_refs(), [SPEED_DIAL]);
+        app.dr_ids.insert(SPEED_DIAL.into(), 1);
+        app.values.insert(1, DataValue::Num(151.45656));
+        assert_eq!(app.key_view(0).value, "151.5 kt");
+    }
+
+    #[test]
+    fn a320_selector_labels_follow_the_aircraft_switches() {
+        let mut app = test_app(A320);
+        let cases: &[(&str, u8, &str, &[&str])] = &[
+            ("switches_lights", 0, "AirbusFBW/OHPLightSwitches[4]", &["RETRACT", "OFF", "ON"]),
+            ("switches_lights", 1, "AirbusFBW/OHPLightSwitches[5]", &["RETRACT", "OFF", "ON"]),
+            ("switches_lights", 2, "AirbusFBW/OHPLightSwitches[3]", &["OFF", "TAXI", "T.O."]),
+            ("switches_lights", 3, "AirbusFBW/OHPLightSwitches[2]", &["OFF", "SET 1", "SET 2"]),
+            ("switches_lights", 4, "AirbusFBW/OHPLightSwitches[7]", &["OFF", "AUTO", "ON"]),
+            ("switches_lights", 7, "ckpt/oh/nosmoking/anim", &["OFF", "AUTO", "ON"]),
+            ("switches_master", 5, "AirbusFBW/ADIRUSwitchArray[0]", &["OFF", "NAV", "ATT"]),
+            ("switches_master", 6, "AirbusFBW/ADIRUSwitchArray[2]", &["OFF", "NAV", "ATT"]),
+            ("switches_master", 7, "AirbusFBW/ADIRUSwitchArray[1]", &["OFF", "NAV", "ATT"]),
+            ("engine", 8, "AirbusFBW/ENGModeSwitch", &["CRANK", "NORM", "IGN/START"]),
+            ("transponder", 11, "AirbusFBW/XPDRPower", &["STBY", "ALT OFF", "XPDR", "TA ONLY", "TA/RA"]),
+            ("ap_setup", 3, "AirbusFBW/ALT100_1000", &["100 ft", "1000 ft"]),
+        ];
+        for &(page, key, source, labels) in cases {
+            app.load_page(page);
+            app.dr_ids.clear();
+            app.values.clear();
+            assert_eq!(app.key_view(key).value, "---");
+            assert!(app.page_value_refs().iter().any(|r| r == source));
+            let (name, index) = sim::split_ref(source);
+            app.dr_ids.insert(name.into(), 1);
+            for (position, label) in labels.iter().enumerate() {
+                let v = position as f64;
+                let data = if let Some(i) = index {
+                    let mut switches = vec![0.0; 16];
+                    switches[i] = v;
+                    DataValue::Array(switches)
+                } else {
+                    DataValue::Num(v)
+                };
+                app.values.insert(1, data);
+                assert_eq!(app.key_view(key).value, *label, "{source} at {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn systems_tiles_only_navigate_and_b6_returns_on_every_aircraft() {
+        for yaml in AIRCRAFT {
+            let mut app = test_app(yaml);
+            let id = app.profile.aircraft.clone().unwrap();
+            let pressurized = matches!(id.as_str(), "A20N" | "B738" | "EVOT" | "SF50");
+            let airliner = matches!(id.as_str(), "A20N" | "B738");
+            let mut targets = std::collections::BTreeSet::new();
+            for index in 0..12 {
+                app.load_page("systems");
+                let key = &app.page().keys[&index];
+                assert!(key.long_press.is_none() && key.hold.is_none(), "{id} tile {index}");
+                app.handle_key(index, true);
+                app.handle_key(index, false);
+                let dest = app.pending_page.take().expect("every Systems tile opens a page");
+                assert!(targets.insert(dest.clone()), "{id} duplicate {dest}");
+                match index {
+                    0 if airliner => assert_eq!(dest, "efis"),
+                    1 => assert_eq!(dest, "flight_controls"),
+                    3 => assert_eq!(dest, "status"),
+                    4 => assert_eq!(dest, "electrical"),
+                    6 => assert_eq!(dest, if airliner { "hydraulics" } else { "fuel" }),
+                    7 => assert_eq!(dest, if pressurized { "pressurization" } else { "weather" }),
+                    8 => assert!(matches!(dest.as_str(), "ramp" | "switches_ground")),
+                    9 => assert_eq!(dest, "doors"),
+                    10 if airliner => assert_eq!(dest, "pushback"),
+                    11 => assert!(matches!(dest.as_str(), "lighting" | "switches_lights")),
+                    _ => {}
+                }
+                app.load_page(&dest);
+                assert_eq!(app.led_view(6).target, "systems", "{id} {dest}");
+            }
+            assert_eq!(app.profile.pages.contains_key("pushback"), airliner);
+            assert_eq!(app.profile.pages.contains_key("pressurization"), pressurized);
+        }
+    }
+
+    #[test]
+    fn aircraft_gear_and_door_controls_require_deliberate_presses() {
+        for yaml in AIRCRAFT {
+            let mut app = test_app(yaml);
+            let id = app.profile.aircraft.clone().unwrap();
+            let retractable = !matches!(id.as_str(), "C172" | "SR22" | "DR40");
+            app.load_page("flight_controls");
+            for (i, direction) in [(0, "down"), (2, "up")] {
+                assert!(app.key_action(i).is_none() && app.hold_action(i).is_none());
+                let gear = app.long_press_action(i);
+                if retractable {
+                    assert!(matches!(gear, Some(Action::Command { command })
+                        if command == format!("sim/flight_controls/landing_gear_{direction}")), "{id}");
+                } else {
+                    assert!(gear.is_none(), "{id}");
+                }
+            }
+            for (i, direction) in [(8, "up"), (10, "down")] {
+                assert!(matches!(app.hold_action(i), Some(Action::Command { command })
+                    if command == format!("sim/flight_controls/pitch_trim_{direction}")), "{id}");
+            }
+            app.load_page("doors");
+            let mut guarded = 0;
+            for (&index, key) in &app.page().keys {
+                if matches!(key.long_press, Some(Action::Command { .. } | Action::SetDataref { .. })) {
+                    assert!(key.press.is_none() && key.hold.is_none(), "{id} door {index}");
+                    guarded += 1;
+                }
+            }
+            assert!(guarded >= 2, "{id}");
+        }
+    }
+
+    #[test]
+    fn systems_labels_follow_aircraft_selector_values() {
+        for (yaml, panel, key, name, stops) in [
+            (B738, "air", 0, "laminar/B738/pressurization/l_pack_pos",
+                &[(-1, "OFF"), (0, "AUTO"), (1, "HIGH")][..]),
+            (B738, "air", 1, "laminar/B738/pressurization/iso_valve_pos",
+                &[(-1, "SHUT"), (0, "AUTO"), (1, "OPEN")]),
+            (SF50, "fuel", 7, "sim/cockpit2/fuel/fuel_tank_selector",
+                &[(1, "LEFT"), (4, "BOTH"), (3, "RIGHT")]),
+            (include_str!("../examples/cirrus-sr22.yaml"), "fuel", 7, "laminar/sr22/fuel_selector_pos",
+                &[(0, "OFF"), (1, "LEFT"), (2, "RIGHT"), (3, "OFF")]),
+            (include_str!("../examples/beechcraft-baron-58.yaml"), "switches_ground", 2,
+                "laminar/b58/fuel_selector_L", &[(0, "OFF"), (1, "ON"), (2, "XFEED")]),
+        ] {
+            let mut app = test_app(yaml);
+            app.load_page(panel);
+            app.dr_ids.insert(name.into(), 1);
+            for &(value, label) in stops {
+                app.values.insert(1, DataValue::Num(value.into()));
+                assert_eq!(app.key_view(key).value, label, "{name} at {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn c172_flap_stops_allow_float_noise_but_not_transit() {
+        let mut app = test_app(include_str!("../examples/cessna-172.yaml"));
+        app.load_page("flight_controls");
+        app.dr_ids.insert("sim/cockpit2/controls/flap_handle_request_ratio".into(), 1);
+        for (ratio, text) in [
+            (0.0_f32, "UP"), (1.0 / 3.0, "10"), (2.0 / 3.0, "20"), (1.0, "30"),
+            (0.333, "---"), (0.5, "---"), (f32::NAN, "---"),
+        ] {
+            app.values.insert(1, DataValue::Num(ratio.into()));
+            assert_eq!(app.key_view(3).value, text);
+        }
+    }
+
+    #[test]
+    fn a320_systems_directory_only_navigates_and_b6_returns() {
+        let mut app = test_app(A320);
+        let panels = [
+            "efis", "flight_controls", "ecam", "status",
+            "electrical", "air", "hydraulics", "pressurization",
+            "ramp", "doors", "pushback", "lighting",
+        ];
+        for (i, page) in panels.into_iter().enumerate() {
+            app.load_page("systems");
+            app.handle_key(i as u8, true);
+            app.handle_key(i as u8, false);
+            assert_eq!(app.pending_page.take().as_deref(), Some(page));
+        }
+        for page in panels.into_iter().chain(["radar", "displays", "wipers", "slides", "ecam_more"]) {
+            app.load_page(page);
+            assert_eq!(app.led_view(6).rgb, [255; 3], "{page}");
+            assert_eq!(app.led_view(6).target, "systems", "{page}");
+        }
+    }
+
+    #[test]
+    fn a320_guarded_commands_require_a_long_press_and_hold_keys_release() {
+        let mut app = test_app(A320);
+        for (page, key, name) in [
+            ("flight_controls", 0, "sim/flight_controls/landing_gear_down"),
+            ("flight_controls", 2, "sim/flight_controls/landing_gear_up"),
+            ("doors", 9, "toliss_airbus/door_commands/all_to_mode_open"),
+            ("slides", 7, "toliss_airbus/door_commands/arm_slides"),
+            ("pushback", 4, "BetterPushback/start"),
+            ("pushback", 7, "BetterPushback/disconnect"),
+        ] {
+            app.load_page(page);
+            assert!(app.key_action(key).is_none() && app.hold_action(key).is_none());
+            assert!(matches!(app.long_press_action(key), Some(Action::Command { command }) if command == name));
+        }
+        for (page, index, name) in [
+            ("flight_controls", 8, "sim/flight_controls/pitch_trim_up"),
+            ("flight_controls", 10, "sim/flight_controls/pitch_trim_down"),
+            ("pressurization", 5, "AirbusFBW/CabVSUp"),
+            ("ecam_more", 0, "AirbusFBW/ECAMAll"),
+        ] {
+            app.load_page(page);
+            app.handle_key(index, true);
+            app.load_page("systems");
+            assert_eq!(app.key_hold[index as usize].as_deref(), Some(name));
+            app.handle_key(index, false);
+            assert!(app.key_hold[index as usize].is_none());
+            assert!(app.pending_page.is_none());
+        }
+    }
+
+    #[test]
+    fn a320_efis_dials_accumulate_turns_and_only_display_readback() {
+        let mut app = test_app(A320);
+        app.load_page("efis");
+        let range = "AirbusFBW/NDrangeCapt";
+        app.dr_ids.insert(range.into(), 1);
+        assert!(app.encoder_turn_action(3, true).is_none());
+        app.values.insert(1, DataValue::Num(2.0));
+        for expected in [3.0, 4.0, 5.0] {
+            let action = app.encoder_turn_action(3, true).unwrap();
+            assert!(matches!(&action, Action::SetDataref { dataref, value } if dataref == range && *value == expected));
+            app.execute(action);
+        }
+        assert!(app.encoder_turn_action(3, true).is_none());
+        assert_eq!(app.enc_cell(3).unwrap().1, "40");
+        app.enc_target[3].as_mut().unwrap().1 -= Duration::from_secs(1);
+        app.values.insert(1, DataValue::Num(1.0));
+        let action = app.encoder_turn_action(3, false).unwrap();
+        assert!(matches!(action, Action::SetDataref { value: 0.0, .. }));
+        app.execute(action);
+        assert!(app.encoder_turn_action(3, false).is_none());
+        app.load_page("lighting");
+        assert_eq!(app.enc_target, [None; 6]);
+    }
+
+    #[test]
+    fn a320_wiper_preset_replaces_the_pending_knob_setting() {
+        let mut app = test_app(A320);
+        app.load_page("wipers");
+        app.dr_ids.insert("AirbusFBW/LeftWiperSwitch".into(), 1);
+        app.values.insert(1, DataValue::Num(1.0));
+        app.handle_input(Event::EncoderTurn { index: 0, clockwise: true });
+        assert!(app.encoder_turn_action(0, true).is_none());
+        app.handle_key(1, true); // OFF before FAST has echoed back
+        app.handle_key(1, false);
+        assert!(matches!(app.encoder_turn_action(0, true),
+            Some(Action::SetDataref { value: 1.0, .. })));
+        assert_eq!(app.enc_cell(0).unwrap().1, "SLOW");
+        app.reset_inputs();
+        assert_eq!(app.enc_target, [None; 6]);
+    }
+
+    #[test]
+    fn a320_dimmers_adjust_one_raw_channel_within_limits() {
+        let mut app = test_app(A320);
+        app.load_page("displays");
+        app.dr_ids.insert("AirbusFBW/DUBrightness".into(), 1);
+        app.values.insert(1, DataValue::Array(vec![0.02, 0.98]));
+        assert_eq!(app.enc_cell(0).unwrap().1, "2%");
+        assert!(matches!(app.encoder_turn_action(0, false),
+            Some(Action::SetDataref { dataref, value: 0.0 }) if dataref == "AirbusFBW/DUBrightness[0]"));
+        assert!(matches!(app.encoder_turn_action(1, true),
+            Some(Action::SetDataref { dataref, value: 1.0 }) if dataref == "AirbusFBW/DUBrightness[1]"));
+        assert!(app.encoder_turn_action(2, true).is_none());
+        app.values.insert(1, DataValue::Array(vec![2.0]));
+        assert!(app.encoder_turn_action(0, true).is_none());
+    }
+
+    #[test]
+    fn a320_flap_selector_only_names_settled_lever_positions() {
+        let mut app = test_app(A320);
+        app.load_page("status");
+        app.dr_ids.insert("AirbusFBW/FlapLeverRatio".into(), 1);
+        for (ratio, label) in [
+            (0.0, "UP"), (0.25, "1"), (0.5, "2"), (0.75, "3"), (1.0, "FULL"),
+            (0.96, "---"), (-0.25, "---"), (1.25, "---"), (f64::NAN, "---"),
+        ] {
+            app.values.insert(1, DataValue::Num(ratio));
+            assert_eq!(app.key_view(8).value, label);
+        }
+    }
+
+    #[test]
+    fn toliss_levers_match_xflightcrew_probes() {
+        // STAGE2.md and the profile's CL/FLX bands, plus the approach to
+        // idle captured during taxi. No rounding a moving lever into IDLE.
+        for (left, right, mode, expected) in [
+            (0.0, 0.0, 0.0, "IDLE"),
+            (0.026289105, 0.026289105, 0.0, "MAN"),
+            (0.05, 0.65, 0.0, "MAN"),
+            (0.679, 0.679, 0.0, "MAN"),
+            (0.68, 0.71, 0.0, "CL"),
+            (0.695, 0.695, 0.0, "CL"),
+            (0.85, 0.90, 2.0, "FLX/MCT"),
+            (0.875, 0.875, 2.0, "FLX/MCT"),
+            (0.95, 0.95, 1.0, "MAN"),
+            (1.0, 1.0, 3.0, "TOGA"),
+            (0.0, 0.695, 0.0, "SPLIT"),
+            (0.695, 0.67, 0.0, "SPLIT"),
+            (1.0, 0.875, 3.0, "SPLIT"),
+        ] {
+            let levers = [left, right, 0.0, 0.0, left];
+            assert_eq!(toliss_detent(&levers, mode), Some(expected), "{levers:?} mode {mode}");
+        }
+    }
+
+    #[test]
+    fn toliss_requires_both_levers_and_a_consistent_mode() {
+        assert_eq!(toliss_detent(&[0.0], 0.0), None);
+        for (ratio, mode) in [
+            (-0.1, 0.0), (1.01, 3.0), (f64::NAN, 0.0), (0.0, f64::NAN),
+            (0.695, 2.0), (0.875, 1.0), (0.95, 3.0), (1.0, 2.0), (1.0, 4.0),
+        ] {
+            assert_eq!(toliss_detent(&[ratio, ratio], mode), None);
+        }
+        assert_eq!(toliss_detent(&[0.0, f64::NAN, 0.0], 0.0), None);
+    }
+
+    #[test]
+    fn a320_levers_are_read_only_and_follow_both_updates() {
+        let mut app = test_app(A320);
+        app.load_page("pfi");
+        let knob = app.encoder(0).unwrap();
+        assert!(knob.turn_cw.is_none() && knob.turn_ccw.is_none() && knob.press.is_none());
+        let refs = app.page_value_refs();
+        assert!(refs.iter().any(|r| r == TOLISS_LEVERS));
+        assert!(refs.iter().any(|r| r == TOLISS_LEVER_MODE));
+        app.dr_ids.insert(TOLISS_LEVERS.into(), 1);
+        app.dr_ids.insert(TOLISS_LEVER_MODE.into(), 2);
+        app.subscribed = vec![1, 2];
+        let levers = |v| DataValue::Array(vec![v, v, 0.0, 0.0, v]);
+        for (id, value, display) in [
+            (1, levers(0.695), "---"),
+            (2, DataValue::Num(0.0), "CL"),
+            (2, DataValue::Num(2.0), "---"),
+            (1, levers(0.875), "FLX/MCT"),
+            (1, levers(1.0), "---"),
+            (2, DataValue::Num(3.0), "TOGA"),
+            (1, DataValue::Num(1.0), "---"),
+        ] {
+            app.apply(AppEvent::Data(Update { id, value }));
+            assert_eq!(app.enc_cell(0).unwrap(), ("LEVERS".into(), display.into()));
+        }
+        app.load_page("ap");
+        assert_eq!(app.enc_cell(0).unwrap().0, "FCU SET");
+        assert!(!app.page_value_refs().iter().any(|r| r == TOLISS_LEVERS || r == TOLISS_LEVER_MODE));
+    }
+
+    #[test]
+    fn a320_knobs_do_not_turn_fcu_on_keypad() {
+        let mut app = test_app(A320);
+        app.load_page("squawk");
+        for index in 0..6 {
+            let enc = app.encoder(index).unwrap();
+            assert!(enc.turn_cw.is_none() && enc.turn_ccw.is_none());
+        }
+    }
 
     /// Full sim session cycle against a fake WebSocket server: connect, receive
     /// an update, lose the server (SimDown), reconnect (SimUp again).
@@ -1417,11 +2091,7 @@ pages:
   guard: {}
   swapped: {}
 "#;
-        let profile = Profile::parse(yaml).unwrap();
-        let (tx, _rx) = mpsc::channel();
-        let renderer = Renderer::new().unwrap();
-        let mut app =
-            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        let mut app = test_app(yaml);
         app.load_page("main");
         let cw = Event::EncoderTurn { index: 0, clockwise: true };
         let tap = |app: &mut App| {
@@ -1429,34 +2099,72 @@ pages:
             app.handle_input(Event::Key { index: 0, pressed: false });
         };
 
-        // Untouched: fine turns; a tile tap is the swap.
+        // Consume each page request as a stand-in for the command it represents.
         app.handle_input(cw);
-        assert_eq!(app.pending_page.as_deref(), Some("fine"));
+        assert_eq!(app.pending_page.take().as_deref(), Some("fine"));
         tap(&mut app);
-        assert_eq!(app.pending_page.as_deref(), Some("swapped"));
+        assert_eq!(app.pending_page.take().as_deref(), Some("swapped"));
 
         // Knob push toggles to coarse; a second push back to fine.
         app.handle_input(Event::EncoderPress { index: 0, pressed: true });
         app.handle_input(Event::EncoderPress { index: 0, pressed: false });
         app.handle_input(cw);
-        assert_eq!(app.pending_page.as_deref(), Some("coarse"));
+        assert_eq!(app.pending_page.take().as_deref(), Some("coarse"));
         app.handle_input(Event::EncoderPress { index: 0, pressed: true });
         app.handle_input(Event::EncoderPress { index: 0, pressed: false });
         app.handle_input(cw);
-        assert_eq!(app.pending_page.as_deref(), Some("fine"));
+        assert_eq!(app.pending_page.take().as_deref(), Some("fine"));
 
         // A held tap past the threshold fires long_press, not the swap.
         app.handle_input(Event::Key { index: 0, pressed: true });
-        thread::sleep(LONG_PRESS + Duration::from_millis(20));
+        app.key_down[0] = Some(Instant::now() - LONG_PRESS);
         app.handle_input(Event::Key { index: 0, pressed: false });
-        assert_eq!(app.pending_page.as_deref(), Some("guard"));
+        assert_eq!(app.pending_page.take().as_deref(), Some("guard"));
 
-        // Stale coarse falls back to fine on the idle tick.
+        // A turn can be the first event after expiry. It mustn't renew
+        // the expired coarse selection before choosing the action.
         app.enc_sel[0] = Some((true, Instant::now() - SELECT_TIMEOUT));
-        app.clear_stale_selection();
-        assert!(app.enc_sel[0].is_none());
-        app.handle_input(cw);
+        app.apply(AppEvent::Input(cw));
         assert_eq!(app.pending_page.as_deref(), Some("fine"));
+        assert!(app.enc_sel[0].is_none());
+    }
+
+    #[test]
+    fn radio_timeout_during_sim_updates() {
+        let mut app = test_app(
+            r#"
+home: radios
+pages:
+  radios:
+    keys:
+      0: { draw: { standby: sim/stby, value: sim/act }, tune: e0 }
+    encoders:
+      e0: { draw: { text: COM1 }, turn_cw_coarse: { command: sim/coarse } }
+      e1: { draw: { text: COM2 }, turn_cw_coarse: { command: sim/coarse2 } }
+"#,
+        );
+        app.load_page("radios");
+        app.dr_ids.insert("sim/stby".into(), 7);
+        app.subscribed.push(7);
+        app.toggle_step(0);
+        app.toggle_step(1);
+        app.redraw_changed();
+        assert_eq!(app.enc_cell(0).unwrap().1, render::STEP_COARSE);
+
+        // Only COM1 is stale. A sim update drives a normal redraw, with
+        // no channel timeout and no input to wake the deck.
+        app.enc_sel[0] = Some((true, Instant::now() - SELECT_TIMEOUT));
+        app.apply(AppEvent::Data(Update {
+            id: 7,
+            value: DataValue::Num(121.5),
+        }));
+        app.redraw_changed();
+        assert_eq!(app.enc_cell(0).unwrap().1, render::STEP_FINE);
+        assert_eq!(app.enc_cell(1).unwrap().1, render::STEP_COARSE);
+        let Some(Tile::Radio { style, .. }) = &app.last_keys[0] else {
+            panic!("expected radio tile");
+        };
+        assert_eq!(style.hl, Some(render::HlField::Frac));
     }
 
     /// Long-press dispatch: a key with a `long_press` arms on touch, then
@@ -1474,11 +2182,7 @@ pages:
   short: {}
   long: {}
 "#;
-        let profile = Profile::parse(yaml).unwrap();
-        let (tx, _rx) = mpsc::channel();
-        let renderer = Renderer::new().unwrap();
-        let mut app =
-            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        let mut app = test_app(yaml);
         app.load_page("main");
 
         // Armed on touch, nothing fires yet; a quick release fires `press`.
@@ -1487,10 +2191,11 @@ pages:
         app.handle_input(Event::Key { index: 0, pressed: false });
         assert_eq!(app.pending_page.as_deref(), Some("short"));
 
-        // A hold past the threshold fires `long_press` on release.
+        // A same-page reload (e.g. on reconnect) preserves the gesture.
         app.pending_page = None;
         app.handle_input(Event::Key { index: 0, pressed: true });
-        thread::sleep(LONG_PRESS);
+        app.key_down[0] = Some(Instant::now() - LONG_PRESS);
+        app.load_page("main");
         app.handle_input(Event::Key { index: 0, pressed: false });
         assert_eq!(app.pending_page.as_deref(), Some("long"));
 
@@ -1499,6 +2204,54 @@ pages:
         app.handle_input(Event::Key { index: 1, pressed: true });
         assert_eq!(app.pending_page.as_deref(), Some("short"));
         app.handle_input(Event::Key { index: 1, pressed: false });
+    }
+
+    #[test]
+    fn page_change_cancels_deferred_key_releases() {
+        let mut app = test_app(
+            r#"
+home: pfi
+pages:
+  pfi:
+    keys:
+      8: { press: { page: flaps_down }, long_press: { page: flaps_up } }
+    leds:
+      b5: { press: { page: engine } }
+  engine:
+    keys:
+      8: { press: { page: starter_up }, long_press: { page: starter_down } }
+  flaps_down: {}
+  flaps_up: {}
+  starter_up: {}
+  starter_down: {}
+"#,
+        );
+        for long in [false, true] {
+            app.load_page("pfi");
+            app.handle_key(8, true);
+            if long {
+                app.key_down[8] = Some(Instant::now() - LONG_PRESS);
+            }
+            app.load_page("engine");
+            app.handle_key(8, true); // duplicate touch while still down
+            app.handle_key(8, false);
+            assert_eq!(app.pending_page, None);
+
+            // A fresh touch on ENGINE works normally.
+            app.handle_key(8, true);
+            app.handle_key(8, false);
+            assert_eq!(app.pending_page.take().as_deref(), Some("starter_up"));
+        }
+
+        // Navigation and release can also arrive in one burst, before load_page.
+        app.load_page("pfi");
+        app.handle_key(8, true);
+        app.handle_input(Event::Button {
+            index: 5,
+            pressed: true,
+        });
+        app.handle_key(8, false);
+        assert_eq!(app.pending_page.as_deref(), Some("engine"));
     }
 
     /// A `hold` key tracks its command from touch to release (the starter
@@ -1511,15 +2264,13 @@ pages:
   main:
     keys:
       0: { draw: { text: IGN }, hold: { command: sim/starters/engage_starter_1 } }
+  other: {}
 "#;
-        let profile = Profile::parse(yaml).unwrap();
-        let (tx, _rx) = mpsc::channel();
-        let renderer = Renderer::new().unwrap();
-        let mut app =
-            App::new(profile, renderer, None, "test".into(), None, "test".into(), tx);
+        let mut app = test_app(yaml);
         app.load_page("main");
 
         app.handle_input(Event::Key { index: 0, pressed: true });
+        app.load_page("other");
         assert_eq!(app.key_hold[0].as_deref(), Some("sim/starters/engage_starter_1"));
         app.handle_input(Event::Key { index: 0, pressed: false });
         assert_eq!(app.key_hold[0], None);

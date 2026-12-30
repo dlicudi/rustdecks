@@ -60,7 +60,9 @@ so it carries no third-party notice.
 Each ships under the SIL Open Font License 1.1, with its license file alongside
 the font in [`assets/fonts/`](assets/fonts/):
 
-- **B612 / B612 Mono** — labels and values. License: `assets/fonts/OFL.txt`.
+- **D-DIN Bold / D-DIN Condensed Bold** (Datto Inc.) — panel legends and
+  narrow readouts. See [D-DIN-OFL.txt](assets/fonts/D-DIN-OFL.txt).
+- **B612** — see [OFL.txt](assets/fonts/OFL.txt).
 - **Segment7** (Cedric Knight) — 7-segment readouts. License:
   `assets/fonts/Segment7Standard-LICENSE.txt`.
 - **Font Awesome 6 Free (Solid)** — icon glyphs. License:

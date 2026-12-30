@@ -1,9 +1,9 @@
-//! Render a representative deck page (screen + LED row) to `docs/preview.png`
+//! Render the A320neo Flight page with sample readings to `docs/preview.png`
 //! for the README, using the real renderer so it always reflects the visuals.
 //! Run: `cargo run --example hero`
 
 use image::{Rgb, RgbImage};
-use rustdecks::render::{icon_glyph, parse_color, Renderer, Style};
+use rustdecks::render::{parse_color, Cue, Renderer, Style};
 
 const SCALE: u32 = 2;
 const KEY: u32 = 90;
@@ -17,27 +17,25 @@ fn main() {
     let r = Renderer::new().unwrap();
     let mut img = RgbImage::from_pixel(SCREEN_W * SCALE, (SCREEN_H + LED_H) * SCALE, BG);
 
-    let green = parse_color("green").unwrap();
-    let cyan = parse_color("cyan").unwrap();
+    let color = |name| parse_color(name).unwrap();
     let s = Style::default();
-    let seg_acc = Style { accent: Some(green), ..s };
+    let link = Style { cue: Some(Cue::Page), ..s };
+    let ptt = Style { cue: Some(Cue::Hold), ..s };
 
-    // A showcase page: 7-seg flight readouts, lit/unlit LED annunciators,
-    // a tuned frequency, and accented icon keys.
-    let key = |label, value| r.key(Some(label), Some(value), &s);
-    let tiles: [Vec<u8>; 12] = [
-        r.key(Some("SPD"), Some("145"), &seg_acc),
-        key("HDG", "270"),
-        key("ALT", "5500"),
-        key("VS", "-500"),
-        r.annunciator("AP", true, green, &s),
-        r.annunciator("HDG", true, green, &s),
-        r.annunciator("ALT", false, green, &s),
-        r.icon_key(icon_glyph("engine").unwrap(), Some("ENG"), &Style { accent: Some(green), ..s }),
-        key("COM1", "121.300"),
-        r.annunciator("BAT 1", true, cyan, &s),
-        r.annunciator("ALT 1", true, cyan, &s),
-        r.icon_key(icon_glyph("transponder").unwrap(), Some("XPDR"), &Style { accent: Some(parse_color("orange").unwrap()), ..s }),
+    // Mirrors examples/toliss-a320neo.yaml during a descent.
+    let tiles = [
+        r.key(Some("SPD"), Some("243"), &link),
+        r.key(Some("HDG"), Some("273"), &link),
+        r.key(Some("ALT"), Some("8750"), &link),
+        r.key(Some("V/S"), Some("-1400"), &link),
+        r.annunciator("AP1", true, color("green"), &link),
+        r.annunciator("AP2", false, color("green"), &link),
+        r.annunciator("A/THR", true, color("green"), &link),
+        r.annunciator("APPR", false, color("green"), &link),
+        r.annunciator("MASTER WARN", false, color("red"), &s),
+        r.annunciator("PTT COP", false, color("deepskyblue"), &ptt),
+        r.annunciator("PTT ATC", false, color("orange"), &ptt),
+        r.annunciator("MASTER CAUT", false, color("orange"), &s),
     ];
     for (i, buf) in tiles.iter().enumerate() {
         let ox = SIDE_W + (i as u32 % 4) * KEY;
@@ -46,16 +44,19 @@ fn main() {
     }
 
     // Side strips (encoder cells).
-    let left = strip(&[("THR", "85%"), ("HDG", "270"), ("QNH", "29.92")]);
-    let right = strip(&[("ALT", "5500"), ("VS", "-500"), ("MIX", "100%")]);
+    let left = strip(&[("LEVERS", "CL"), ("HDG", "270"), ("hPa", "1019")]);
+    let right = strip(&[("ALT", "5000"), ("V/S", "-1500"), ("SPD", "220")]);
     blit565(&mut img, &r.side_strip(&left, &s), SIDE_W, SCREEN_H, 0, 0);
     blit565(&mut img, &r.side_strip(&right, &s), SIDE_W, SCREEN_H, SIDE_W + 4 * KEY, 0);
 
-    // Round nav LEDs (b0..b7), colors matching the SR22 pager.
-    let leds = ["orange", "green", "blue", "red", "yellow", "green", "red", "orange"];
+    // Round nav LEDs (b0..b7), with the active page in white.
+    let leds = ["orange", "white", "blue", "red", "yellow", "green", "red", "orange"];
     for (i, name) in leds.iter().enumerate() {
         let cx = SCREEN_W * (i as u32 * 2 + 1) / 16;
-        disk(&mut img, cx, SCREEN_H + LED_H / 2, 9, parse_color(name).unwrap());
+        let cy = SCREEN_H + LED_H / 2;
+        disk(&mut img, cx, cy, 13, [46, 52, 60]);
+        disk(&mut img, cx, cy, 12, [15, 18, 24]);
+        disk(&mut img, cx, cy, 6, color(name));
     }
 
     std::fs::create_dir_all("docs").unwrap();

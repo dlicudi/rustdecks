@@ -62,6 +62,7 @@ impl DataValue {
             (DataValue::Array(a), Some(i)) => a.get(i).copied(),
             (DataValue::Array(a), None) => a.first().copied(),
         }
+        .filter(|n| n.is_finite())
     }
 }
 
@@ -404,7 +405,9 @@ fn json_to_value(v: &Json) -> Option<DataValue> {
         return Some(DataValue::Num(if b { 1.0 } else { 0.0 }));
     }
     if let Some(arr) = v.as_array() {
-        let nums = arr.iter().filter_map(Json::as_f64).collect();
+        // Keep the original indices even if a channel is unavailable.
+        // Dropping a null lever could shift a spare zero into engine 2.
+        let nums = arr.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect();
         return Some(DataValue::Array(nums));
     }
     None // string/data-type datarefs not handled yet
@@ -501,6 +504,15 @@ mod tests {
         assert!(matches!(ups[0], Update { id: 7, value: DataValue::Array(_) }));
         assert_eq!(ups[1].value.scalar(None), Some(1.0)); // id 9 = true
         assert_eq!(ups[2].value.scalar(None), Some(3.5)); // id 42
+    }
+
+    #[test]
+    fn missing_array_reading_does_not_shift_later_channels() {
+        let updates = parse_updates(r#"{"type":"dataref_update_values","data":{"7":[0,null,0,0,1]}}"#);
+        let value = &updates[0].value;
+        assert_eq!(value.scalar(Some(0)), Some(0.0));
+        assert_eq!(value.scalar(Some(1)), None);
+        assert_eq!(value.scalar(Some(4)), Some(1.0));
     }
 
     #[test]
