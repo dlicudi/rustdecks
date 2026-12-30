@@ -85,7 +85,7 @@ explicitly while testing.
   knob on one page. An LED accepts a fixed `color` and a `press` action.
 
 For the shared aircraft layout, keep Flight as `pfi`, the directory as
-`index` and the [round button assignments](../README.md#controls) in place.
+`index` and the [round button assignments](controls.md) in place.
 Give the active section a white button. Use `systems` for navigation and
 `status` for the gauge panel.
 
@@ -179,5 +179,18 @@ e0:
 Limits and step use raw units, before display scaling. Set a positive step
 no larger than the range. Turns are ignored until a reading is in range.
 Fast turns accumulate while the display follows X-Plane's actual reading.
+
+## Checking a change
+
+```sh
+cargo check-profile examples/toliss-a320neo.yaml
+cargo test --locked --all-targets
+cargo clippy --locked --all-targets -- -D warnings
+```
+
+`cargo hero` rebuilds the five deck previews in `docs/` from the aircraft
+profiles. The [example](../examples/hero.rs) supplies the readings and draws
+the case around the actual display buffers. Neither X-Plane nor a deck is
+needed. `cargo preview` writes individual tiles to `/tmp/pg-shots/`.
 
 [Back to rustdecks](../README.md) · [Aircraft guide](aircraft.md) · [Architecture](../architecture.md)

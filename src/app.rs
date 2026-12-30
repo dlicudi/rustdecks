@@ -63,6 +63,49 @@ pub fn run(profile: Profile) -> Result<(), String> {
     run_inner(profile, None, None)
 }
 
+/// The same RGB565 buffers and RGB button colours sent to the deck.
+pub struct PagePreview {
+    pub keys: [Vec<u8>; 12],
+    pub strips: [Vec<u8>; 2],
+    pub leds: [[u8; 3]; 8],
+}
+
+/// Render a profile offline for the documentation. No USB or sim connection.
+pub fn preview(
+    profile: Profile,
+    page: &str,
+    sample: impl Fn(&str) -> DataValue,
+    coarse: &[u8],
+) -> Result<PagePreview, String> {
+    if !profile.pages.contains_key(page) {
+        return Err(format!("unknown page `{page}`"));
+    }
+    let (tx, _rx) = mpsc::channel();
+    let mut app = App::new(profile, Renderer::new()?, None, String::new(), None, String::new(), tx);
+    app.load_page(page);
+    for reference in app.page_value_refs() {
+        let (name, _) = sim::split_ref(&reference);
+        if !app.dr_ids.contains_key(name) {
+            let id = app.dr_ids.len() as i64;
+            app.dr_ids.insert(name.to_owned(), id);
+            app.values.insert(id, sample(name));
+        }
+    }
+    for &enc in coarse {
+        if !app.encoder_is_stepped(enc) {
+            return Err(format!("e{enc} has no coarse setting on `{page}`"));
+        }
+        app.toggle_step(enc);
+    }
+    Ok(PagePreview {
+        keys: std::array::from_fn(|i| app.key_pixels(&app.tile(i as u8))),
+        strips: std::array::from_fn(|side| {
+            app.renderer.side_strip(&app.strip_cells(side), &Style::default())
+        }),
+        leds: std::array::from_fn(|i| app.led_view(i as u8).rgb),
+    })
+}
+
 /// Run while publishing snapshots to `mirror` and accepting injected input
 /// (used by the TUI). Returns only on error.
 pub fn run_mirrored(
@@ -957,8 +1000,15 @@ impl App {
         if self.last_keys[slot].as_ref() == Some(&tile) {
             return;
         }
+        let buf = self.key_pixels(&tile);
+        if self.dev_write(|d| d.draw_key(index, &buf)) {
+            self.last_keys[slot] = Some(tile);
+        }
+    }
+
+    fn key_pixels(&self, tile: &Tile) -> Vec<u8> {
         let r = &self.renderer;
-        let buf = match &tile {
+        match tile {
             Tile::Blank => r.key(None, None, &Style::default()),
             Tile::Icon { glyph, label, style } => r.icon_key(*glyph, label.as_deref(), style),
             Tile::Annunciator { label, lit, color, style } => {
@@ -967,16 +1017,16 @@ impl App {
             Tile::Bars { label, bars, style } => r.bar_key(label.as_deref(), bars, style),
             Tile::Radio { stby, act, style } => r.radio_key(stby.as_deref(), act.as_deref(), style),
             Tile::Text { label, value, style } => r.key(label.as_deref(), value.as_deref(), style),
-        };
-        if self.dev_write(|d| d.draw_key(index, &buf)) {
-            self.last_keys[slot] = Some(tile);
         }
+    }
+
+    fn strip_cells(&self, side: usize) -> Strip {
+        std::array::from_fn(|i| self.enc_cell((side * 3 + i) as u8))
     }
 
     /// Redraw side strip 0 (left, e0..e2) or 1 (right, e3..e5) if its cells changed.
     fn render_strip(&mut self, side: usize) {
-        let base = side as u8 * 3;
-        let cells: Strip = [self.enc_cell(base), self.enc_cell(base + 1), self.enc_cell(base + 2)];
+        let cells = self.strip_cells(side);
         if self.last_strips[side].as_ref() == Some(&cells) {
             return;
         }

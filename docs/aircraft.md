@@ -4,7 +4,7 @@
 
 All eight profiles open on **Flight**. Press **b6** for Systems, **b1** for
 Flight or **b0** for the main directory. Its first seven tiles match **b1**
-through **b7** in order. In the [terminal dashboard](../README.md#terminal-dashboard),
+through **b7** in order. In the [terminal dashboard](controls.md#terminal-dashboard),
 **F1** through **F8** stand in for **b0** through **b7**.
 
 ## Systems map
@@ -50,6 +50,8 @@ of these destinations.
 
 ### Flight and FCU
 
+![ToLiss FCU with PULL HDG, ALT, V/S and SPD next to their respective knobs](a320-fcu.png)
+
 On **Flight**, the upper-left LEVERS cell reads both virtual thrust levers.
 The two N1 readings on **Systems → STATUS** show engine fan speed.
 
@@ -77,6 +79,8 @@ The A/THR lamp covers both armed and active states. Read the aircraft's
 flight mode annunciator for the active mode.
 
 ### Switches, engines and transponder
+
+![A320 exterior lights with both landing lights retracted, the strobe set to AUTO and the beacon on](a320-lights.png)
 
 - **b2 · Switches** shows selector positions in amber. Tap a multi-position
   light or IR selector to step up and long-press to step down. LAND L and

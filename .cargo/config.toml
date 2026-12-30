@@ -10,7 +10,7 @@ tui = "run --release -- tui"
 probe = "run --release -- probe"
 # X-Plane-only smoke test:           cargo simprobe [dataref]
 simprobe = "run --release -- simprobe"
-# Render the README hero image:      cargo hero
+# Render the documentation images: cargo hero
 hero = "run --example hero"
 # Render tile previews to PNG:       cargo preview
 preview = "run --example preview"
