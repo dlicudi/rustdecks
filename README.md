@@ -9,6 +9,11 @@ sample readings from [cargo hero](examples/hero.rs).*
 
 ## Run it
 
+On a Mac with [RustDecks.app](docs/controls.md#mac-app) installed, open it
+from Applications. It starts the controller and shows the current deck page.
+
+### From Terminal
+
 Load an aircraft in X-Plane 12.1.4 or later and check that the
 [Web API](https://developer.x-plane.com/article/x-plane-web-api/) is enabled
 under **Settings → Network**. Plug in the Loupedeck. With [Rust](https://rustup.rs/)

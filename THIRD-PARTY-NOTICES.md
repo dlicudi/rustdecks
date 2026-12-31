@@ -67,3 +67,8 @@ the font in [`assets/fonts/`](assets/fonts/):
   `assets/fonts/Segment7Standard-LICENSE.txt`.
 - **Font Awesome 6 Free (Solid)** — icon glyphs. License:
   `assets/fonts/FontAwesome-LICENSE.txt`.
+
+## Vue
+
+The optional macOS app bundles [Vue 3.5.13](https://github.com/vuejs/core)
+under the [MIT licence](app/web/Vue-LICENSE.txt).

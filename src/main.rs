@@ -3,6 +3,8 @@
 //! Command-line entry: run a profile (headless or under the TUI), validate
 //! one, or run the hardware/sim smoke tests.
 
+mod desktop;
+
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -35,6 +37,15 @@ fn main() -> ExitCode {
         None => return tui(None),
     };
 
+    if arg == "desktop" {
+        return match desktop::run(std::env::args().nth(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                println!("{}", serde_json::json!({ "error": error }));
+                ExitCode::FAILURE
+            }
+        };
+    }
     if arg == "probe" {
         return probe();
     }
@@ -120,6 +131,15 @@ fn autodetect_profile() -> String {
             }
         }
     };
+    if let Some(path) = matching_profile(&icao) {
+        eprintln!("autodetect: sim reports {icao}; using {path}");
+        return path;
+    }
+    eprintln!("autodetect: sim reports {icao} but no profile declares it; using {DEFAULT_PROFILE}");
+    DEFAULT_PROFILE.to_string()
+}
+
+fn matching_profile(icao: &str) -> Option<String> {
     let mut paths: Vec<_> = std::fs::read_dir(PROFILE_DIR)
         .map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect())
         .unwrap_or_default();
@@ -130,13 +150,11 @@ fn autodetect_profile() -> String {
         }
         let Ok(yaml) = std::fs::read_to_string(&p) else { continue };
         let Ok(profile) = Profile::parse(&yaml) else { continue };
-        if profile.aircraft.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&icao)) {
-            eprintln!("autodetect: sim reports {icao}; using {}", p.display());
-            return p.to_string_lossy().into_owned();
+        if profile.aircraft.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(icao)) {
+            return Some(p.to_string_lossy().into_owned());
         }
     }
-    eprintln!("autodetect: sim reports {icao} but no profile declares it; using {DEFAULT_PROFILE}");
-    DEFAULT_PROFILE.to_string()
+    None
 }
 
 /// Parse and validate a profile without touching hardware or the sim.

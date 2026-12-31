@@ -39,6 +39,22 @@ without tuning, the knob goes back to fine adjustment.
 Tap a frequency to swap. Long-press COM1 or COM2 to put 121.500 in standby.
 Tap SQUAWK to edit the transponder code.
 
+## Mac app
+
+Open **RustDecks** in Applications. **Automatic** waits for X-Plane to report
+a supported aircraft. Use the profile menu to override it. RustDecks remembers
+the selection across launches. After changing aircraft in X-Plane, click
+**Stop** then **Start** to detect it again.
+
+Minimise the window to keep the controller running. Closing the window quits
+the app. Quit it before running a separate copy from Terminal.
+
+To build a local copy, install Rust and the Xcode command line tools, then run
+`./app/build.sh` from the repository root. Drag the app at the printed path
+into Applications. The local build includes eight profiles, the Rust controller
+and the Vue interface. Rebuild after editing the profiles. The signature is
+ad hoc for local use.
+
 ## Terminal dashboard
 
 Mouse and keyboard inputs control X-Plane even if the Loupedeck is unplugged.
